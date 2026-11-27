@@ -187,8 +187,14 @@ function check(opts) {
 	}
 	function isScroller(node) {
 		var c = window.enyo && enyo.$ && node.id ? enyo.$[node.id] : null;
-		// Enyo 1's scrollers, and Enyo 2's, which move what they hold by a
-		// transform behind overflow: hidden, so only the kind tells.
+		// Enyo 2's scrollers move what they hold by a transform behind
+		// overflow: hidden, so only the kind tells, or, in an Enyo 2.7 app
+		// built from modules (no global enyo.Scroller, no enyo.$), the class
+		// every Enyo scroller's node has.
+		if (node.classList && (node.classList.contains("enyo-scroller") ||
+			node.classList.contains("enyo-scrollable"))) {
+			return true;
+		}
 		if (c && ((enyo.BasicScroller && c instanceof enyo.BasicScroller) ||
 			(enyo.VirtualScroller && c instanceof enyo.VirtualScroller) ||
 			(enyo.Scroller && c instanceof enyo.Scroller) ||
