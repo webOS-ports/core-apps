@@ -88,7 +88,7 @@ enyo.kind({
 							spellcheck: false, onkeypress: "signInKey"}
 					]},
 					{kind: "RowGroup", className: "accounts-group", caption: $L("PASSWORD"), components: [
-						{kind: "PasswordInput", name: "signInPassword", onkeypress: "signInKey"}
+						{kind: "PasswordInput", revealable: true, name: "signInPassword", onkeypress: "signInKey"}
 					]},
 					{kind: "Button", name: "signInButton", className: "enyo-button-affirmative accounts-btn",
 						caption: $L("Sign In"), onclick: "signIn"},
@@ -108,7 +108,7 @@ enyo.kind({
 						{kind: "Input", name: "createEmail", autoCapitalize: "lowercase", autocorrect: false, spellcheck: false}
 					]},
 					{kind: "RowGroup", className: "accounts-group", caption: $L("PASSWORD"), components: [
-						{kind: "PasswordInput", name: "createPassword", hint: $L("At least 8 characters")}
+						{kind: "PasswordInput", revealable: true, name: "createPassword", hint: $L("At least 8 characters")}
 					]},
 					{kind: "HFlexBox", align: "center", className: "accounts-agree", components: [
 						{kind: "CheckBox", name: "createAgree", disabled: true, onChange: "updateCreate"},

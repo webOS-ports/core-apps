@@ -44,7 +44,7 @@ enyo.kind({
 			kind: "RowGroup", 
 			caption: $L("PASSWORD"),
 			components: [
-				{ name: "passwd", kind: "PasswordInput", onfocus: "SetKeyboard"  },
+				{ name: "passwd", kind: "PasswordInput", revealable: true, onfocus: "SetKeyboard"  },
 			],
 		},
 		{ name: "error1", content: "", className: "enyo-paragraph enyo-text-error", showing: false}, 
@@ -52,7 +52,7 @@ enyo.kind({
 			kind: "RowGroup", 
 			caption: $L("VERIFY PASSWORD"),
 			components: [
-				{ name: "passwdConfirm", kind: "PasswordInput", onfocus: "SetKeyboard"  },
+				{ name: "passwdConfirm", kind: "PasswordInput", revealable: true, onfocus: "SetKeyboard"  },
 			],
 		},
 		{ name: "error2", content: "", className: "enyo-paragraph enyo-text-error", showing: false},
