@@ -68,7 +68,7 @@ enyo.kind({
                     caption: $L("PASSWORD"),
                     className: "accounts-group",
                     components: [
-                        {name: "password", kind: "Input", inputType: "password", value: "", spellcheck: false, oninput: "checkForm", onkeydown: "checkEnter", autocorrect: false, onfocus: "checkPass", className: "slartibartfast"}
+                        {name: "password", kind: "PasswordInput", revealable: true, inputType: "password", value: "", spellcheck: false, oninput: "checkForm", onkeydown: "checkEnter", autocorrect: false, onfocus: "checkPass", className: "slartibartfast"}
                     ]
                 },
                 { name: "createButton", kind: "ActivityButton", caption: $L("Sign In"), onclick: "validateAccount", className: "enyo-button-dark"},

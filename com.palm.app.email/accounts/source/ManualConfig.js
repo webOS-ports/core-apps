@@ -93,7 +93,7 @@ enyo.kind({
                             ]}
                         ]},
                         {kind: "InputBox", name: "lastEasRow", components: [
-                            {name: "inPassword", kind: "Input", className: "enyo-middle", flex: 1, inputType: "password", value: "", hint: $L("Password"), spellcheck: false, autocorrect: false, className: "babelfish", autoCapitalize: "lowercase", onblur: "copyPassToOut", onkeypress: "isFormComplete", onkeydown: "checkEnter", onfocus: "checkInPass", components: [
+                            {name: "inPassword", kind: "PasswordInput", revealable: true, className: "enyo-middle", flex: 1, inputType: "password", value: "", hint: $L("Password"), spellcheck: false, autocorrect: false, className: "babelfish", autoCapitalize: "lowercase", onblur: "copyPassToOut", onkeypress: "isFormComplete", onkeydown: "checkEnter", onfocus: "checkInPass", components: [
                                 {content: $L("Password")}
                             ]}
                         ]},
@@ -145,7 +145,7 @@ enyo.kind({
                             ]},
                             {kind: "enyo.RowItem", components: [
                                 {kind: "InputBox", components: [
-                                    {name: "outPassword", kind: "Input", className: "enyo-middle", flex: 1, inputType: "password", value: "", className: "babelfish", hint: $L("Password"), spellcheck: false, autocorrect: false, autoCapitalize: "lowercase", onkeypress: "isFormComplete", onkeydown: "checkEnter", onblur: "isFormComplete", onfocus: "checkOutPass", components: [
+                                    {name: "outPassword", kind: "PasswordInput", revealable: true, className: "enyo-middle", flex: 1, inputType: "password", value: "", className: "babelfish", hint: $L("Password"), spellcheck: false, autocorrect: false, autoCapitalize: "lowercase", onkeypress: "isFormComplete", onkeydown: "checkEnter", onblur: "isFormComplete", onfocus: "checkOutPass", components: [
                                         {content: $L("Password")}
                                     ]},
                                 ]},

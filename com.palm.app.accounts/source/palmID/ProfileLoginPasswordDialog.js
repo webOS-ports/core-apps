@@ -36,7 +36,7 @@ enyo.kind({
 		{ components: [{
 				kind: "RowGroup", 
 				caption: $L("PASSWORD"),
-				components: [{ name: "passwd", kind: "PasswordInput", onfocus: "SetKeyboard" },],
+				components: [{ name: "passwd", kind: "PasswordInput", revealable: true, onfocus: "SetKeyboard" },],
 				}],				
 		},
 		{ name: "passwdError", content: "", className: "enyo-paragraph enyo-text-error", showing: false}, 
