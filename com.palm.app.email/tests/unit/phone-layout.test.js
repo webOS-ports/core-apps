@@ -225,14 +225,21 @@ describe("Email on a phone with a keyboard", needsRoot, () => {
 	});
 
 	it("puts it away when another folder is chosen", async () => {
-		page.env.luna.db.seed([{_kind: "com.palm.folder:1", _id: "acct1-inbox", accountId: "acct1", displayName: "Inbox", favorite: true}]);
+		page.env.luna.db.seed([
+			{_kind: "com.palm.folder:1", _id: "acct1-inbox", accountId: "acct1", displayName: "Inbox", favorite: true},
+			{_kind: "com.palm.folder:1", _id: "acct1-archive", accountId: "acct1", displayName: "Archive", favorite: true}
+		]);
 		const {app, mail, win} = await openMailCard(page);
+		// The card opens on its first folder (on load, as on a device); choose
+		// the other one; choosing the folder already shown changes nothing.
+		const shown = mail.folder && mail.folder._id;
+		const other = shown === "acct1-archive" ? "acct1-inbox" : "acct1-archive";
 
 		key(win, "t");
 		mail.$.searchBox.setValue("tofe");
 		mail.filterMail();
 		mail.$.searchBox.forceBlur(null, true);
-		app.folderChosen(null, page.env.enyo.application.folderProcessor.getFolder("acct1-inbox"));
+		app.folderChosen(null, page.env.enyo.application.folderProcessor.getFolder(other));
 		await page.env.settle();
 		assert.deepEqual(searchState(mail), {showing: false, focused: false, value: "", collapsed: true});
 		assert.deepEqual(otherErrors(page), []);
@@ -398,3 +405,4 @@ describe("Email's message viewer card", needsRoot, () => {
 		assert.deepEqual(page.env.errors.splice(0), []);
 	});
 });
+
