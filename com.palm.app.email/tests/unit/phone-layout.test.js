@@ -406,3 +406,52 @@ describe("Email's message viewer card", needsRoot, () => {
 	});
 });
 
+describe("Email opened from a new-mail dashboard", needsRoot, () => {
+	// Tapping a message on the dashboard opens the mail card with that
+	// message's emailId (DashboardManager.dashboardMessageTap).
+	const INBOX = "acct1-inbox";
+	const seedMessage = (page) => page.env.luna.db.seed([
+		{_kind: "com.palm.folder:1", _id: INBOX, accountId: "acct1", displayName: "Inbox", favorite: true},
+		{_kind: "com.palm.email:1", _id: "m1", folderId: INBOX, subject: "From the dashboard",
+			from: {name: "Sender", addr: "sender@example.org"}, timestamp: Date.now(),
+			flags: {read: false}, parts: [{type: "body", mimeType: "text/plain", path: "/tmp/m1.txt"}]}
+	]);
+
+	async function tapOnDashboard(page, app) {
+		app._appActivated = true; // the card is open, as when the dashboard is tapped
+		app.windowParamsChanged(null, {params: {emailId: "m1"}});
+		await page.env.settle();
+	}
+
+	describe("on a phone", () => {
+		const page = usePage({deviceInfo: PHONE});
+
+		it("shows that message, not the list", async () => {
+			const {app, display} = await openMailCard(page);
+			seedMessage(page);
+			app.$.slidingPane.setMultiView(false);
+
+			await tapOnDashboard(page, app);
+
+			assert.equal(display.message && display.message._id, "m1");
+			assert.equal(app.$.slidingPane.view.name, "bodySliding");
+			assert.deepEqual(otherErrors(page), []);
+		});
+	});
+
+	describe("on a tablet", () => {
+		const page = usePage({deviceInfo: TABLET});
+
+		it("shows that message beside the list, as before", async () => {
+			const {app, display} = await openMailCard(page);
+			seedMessage(page);
+			app.$.slidingPane.setMultiView(true);
+
+			await tapOnDashboard(page, app);
+
+			assert.equal(display.message && display.message._id, "m1");
+			assert.equal(app.$.slidingPane.view.name, "mailSliding");
+			assert.deepEqual(otherErrors(page), []);
+		});
+	});
+});

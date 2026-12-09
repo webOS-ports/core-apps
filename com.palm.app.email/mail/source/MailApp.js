@@ -500,6 +500,12 @@ enyo.kind({
         if (msg) {
             this.$.mail.selectMessage(msg._id);
             this.$.body.setMessage(msg, this.$.mail.getLastQuery());
+            // One pane at a time (a phone): show the message, as tapping it
+            // in the list does (selectMessage). Without this a tap on the
+            // dashboard opened the list, with the message out of sight.
+            if (!this.$.slidingPane.getMultiView()) {
+                this.$.slidingPane.selectView(this.$.bodySliding);
+            }
         }
 
         //this.$.bodySliding.setShowing(!!msg);
