@@ -286,7 +286,92 @@ enyo.kind({
     sanitizeHtml: function (unsafeHtml) {
     	   var rEx = new RegExp("<(script|object|embed|iframe)[^>]*>([\\S\\s]*?)<\/(script|object|embed|iframe)>", "gim");
     	   
-    	   return unsafeHtml.replace(rEx,"");
+        var html = unsafeHtml.replace(rEx, "");
+        return this.styleScope ? this.scopeStyles(html, this.styleScope) : html;
+    },
+
+    // A mail's <style> is put into the app's own page with the rest of it, so
+    // its rules applied to the whole card: a newsletter's
+    // "* { box-sizing: border-box }" shrank the sender's picture inside its
+    // frame and the recipients button under its arrow, for as long as the mail
+    // was open, and a dark-mode "body { background }" would have coloured the
+    // app. Every rule is narrowed to the message (scope); html, body and :root
+    // become the message itself. @import and stylesheet links are dropped (they
+    // load from outside); @font-face and @keyframes are kept as they are.
+    scopeStyles: function (html, scope) {
+        var that = this;
+        html = html.replace(/<link\b[^>]*\brel\s*=\s*["']?stylesheet[^>]*>/gi, "");
+        return html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi, function (all, open, css, close) {
+            return open + that.scopeCss(css, scope) + close;
+        });
+    },
+
+    scopeCss: function (css, scope) {
+        // Parsed by the page itself, in a sheet that applies to nothing
+        // (media "not all") and is gone again right after. @import goes before
+        // that, so that parsing it fetches nothing.
+        var style = document.createElement("style");
+        style.media = "not all";
+        style.textContent = css.replace(/@import\b[^;]*;?/gi, "");
+        document.head.appendChild(style);
+        try {
+            return style.sheet ? this.scopeRules(style.sheet.cssRules, scope) : "";
+        } finally {
+            document.head.removeChild(style);
+        }
+    },
+
+    scopeRules: function (rules, scope) {
+        var out = "";
+        for (var i = 0; i < rules.length; i++) {
+            var rule = rules[i];
+            if (rule.selectorText !== undefined && rule.style) {
+                out += this.scopeSelectors(rule.selectorText, scope) + " { " + rule.style.cssText + " }\n";
+            } else if (rule.cssRules && (rule.media || rule.conditionText !== undefined)) {
+                // @media, @supports
+                var condition = rule.media ? rule.media.mediaText : rule.conditionText;
+                var at = rule.media ? "@media " : "@supports ";
+                out += at + condition + " {\n" + this.scopeRules(rule.cssRules, scope) + "}\n";
+            } else if (/^@(font-face|(-webkit-)?keyframes)\b/i.test(rule.cssText)) {
+                out += rule.cssText + "\n";
+            }
+            // anything else (@import, @page, @charset, ...) is left out
+        }
+        return out;
+    },
+
+    scopeSelectors: function (selectorText, scope) {
+        // Split at the commas between selectors, not those inside :is(...) or [...]
+        var parts = [], depth = 0, start = 0;
+        for (var i = 0; i < selectorText.length; i++) {
+            var c = selectorText.charAt(i);
+            if (c === "(" || c === "[") {
+                depth++;
+            } else if (c === ")" || c === "]") {
+                depth--;
+            } else if (c === "," && depth === 0) {
+                parts.push(selectorText.slice(start, i));
+                start = i + 1;
+            }
+        }
+        parts.push(selectorText.slice(start));
+        return parts.map(function (sel) {
+            sel = sel.trim();
+            // html, body and :root are the message: "body" is the scope itself,
+            // "body .x" a descendant of it, "body.dark" the scope with that
+            // class (which it does not have, as the mail's body did)
+            var root = sel.match(/^(?:(?::root|html)(?![\w-])\s*(?:>\s*(?=body(?![\w-])))?)?(?:body(?![\w-]))?/i)[0];
+            if (!root) {
+                return scope + " " + sel;           // a descendant of the message
+            }
+            var rest = sel.slice(root.length);
+            if (!rest.trim()) {
+                return scope;
+            }
+            return /^\s/.test(rest) || /^[>+~]/.test(rest)
+                ? scope + " " + rest.trim()         // body .x, html > body > p
+                : scope + rest;                     // body.dark, html.x
+        }).join(", ");
     },
 
     sanitizeText: function (unsafeText) {
@@ -304,6 +389,9 @@ enyo.kind({
     kind: "InlineHtmlView",
 
     className: "divhtmlview",
+
+    // A mail's own CSS applies inside the wrapper only (scopeStyles)
+    styleScope: ".divhtmlview-wrapper",
 
     components: [
         /* clipbox lets us explicitly size the content (based on scaling calculations) */
@@ -388,12 +476,33 @@ enyo.kind({
         this.doViewReady();
     },
 
+    // Fits a newly loaded message to the view's width: scaled down if it is
+    // wider, at 1 if it is not. It starts from nothing of the message before:
+    // that one's zoom stayed when the new one fitted (a mail after a wide
+    // newsletter was drawn at the newsletter's 0.75 or less, a strip down the
+    // left of the pane), and its clipbox size decided where the new one wrapped
+    // and how much of it showed.
     fitWidth: function () {
+        this.$.wrapper.applyStyle("-webkit-transform", null);
+        this.$.clipbox.applyStyle("width", null);
+        this.$.clipbox.applyStyle("height", null);
+
         var viewWidth = this.hasNode().clientWidth;
         var contentWidth = this.wrapperNode.scrollWidth;
 
-        if (contentWidth > viewWidth) {
-            this.setZoom(viewWidth / contentWidth);
+        this.fittedWidth = viewWidth;
+        this.zoom = contentWidth > viewWidth ? viewWidth / contentWidth : 1;
+        this.zoomChanged();
+    },
+
+    // A card that changes width (the phone turned) fits the message to the
+    // new width. Not on other resizes, such as the recipients drawer opening
+    // above the body: those keep a zoom the user pinched.
+    resizeHandler: function () {
+        this.inherited(arguments);
+        var node = this.hasNode();
+        if (this.viewReady && node && this.wrapperNode && node.clientWidth && node.clientWidth !== this.fittedWidth) {
+            this.fitWidth();
         }
     },
 
@@ -424,7 +533,9 @@ enyo.kind({
         var viewWidth = this.hasNode().clientWidth;
         var contentWidth = this.wrapperNode.scrollWidth;
 
-        return Math.max(0.3, viewWidth / contentWidth);
+        // Never above the largest zoom: a view wider than the message would
+        // otherwise scale it up past 1.
+        return Math.min(this.getMaxZoom(), Math.max(0.3, viewWidth / contentWidth));
     },
 
     getMaxZoom: function () {
@@ -459,9 +570,15 @@ enyo.kind({
         this.$.wrapper.applyStyle("-webkit-transform", "scale(" + this.zoom + ")");
         this.$.wrapper.applyStyle("-webkit-transform-origin", "0 0");
 
-        // Change the size of the container to match the scaled size
-        this.$.clipbox.applyStyle("width", Math.ceil(this.zoom * contentWidth) + "px");
-        this.$.clipbox.applyStyle("height", Math.ceil(this.zoom * contentHeight) + "px");
+        // Change the size of the container to match the scaled size. Rounded
+        // to a thousandth first: a fit to the view's width (view / content *
+        // content) can come out a hair over the view in floating point, and
+        // ceil then made the clipbox 1px wider than the view, so it scrolled.
+        var scaled = function (size) {
+            return Math.ceil(Math.round(this.zoom * size * 1000) / 1000) + "px";
+        }.bind(this);
+        this.$.clipbox.applyStyle("width", scaled(contentWidth));
+        this.$.clipbox.applyStyle("height", scaled(contentHeight));
     },
 
     mouseholdHandler: function (sender, event) {

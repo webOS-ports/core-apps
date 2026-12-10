@@ -509,3 +509,87 @@ describe("Email opened from a new-mail dashboard", needsRoot, () => {
 		});
 	});
 });
+
+describe("Email's message body width", needsRoot, () => {
+	// DivHtmlView.fitWidth scales a message wider than the pane down to fit.
+	// jsdom does no layout, so the two widths it reads are given here.
+	const page = usePage({deviceInfo: PHONE});
+
+	function sizes(view, viewWidth, contentWidth) {
+		Object.defineProperty(view.hasNode(), "clientWidth", {configurable: true, value: viewWidth});
+		Object.defineProperty(view.wrapperNode, "scrollWidth", {configurable: true, value: contentWidth});
+		Object.defineProperty(view.wrapperNode, "scrollHeight", {configurable: true, value: 1000});
+	}
+	function drawn(view) {
+		return {zoom: view.zoom, transform: view.$.wrapper.domStyles["-webkit-transform"], clipbox: view.$.clipbox.domStyles.width};
+	}
+	function load(view, contentWidth) {
+		sizes(view, 450, contentWidth);
+		view.fitWidth();
+		return drawn(view);
+	}
+
+	it("draws a message that fits at full size after one that had to be scaled down", async () => {
+		const {display} = await openMailCard(page);
+		const view = display.$.body;
+
+		assert.deepEqual(load(view, 600), {zoom: 0.75, transform: "scale(0.75)", clipbox: "450px"}, "a 600px newsletter");
+		assert.deepEqual(load(view, 450), {zoom: 1, transform: "scale(1)", clipbox: "450px"}, "the mail opened after it");
+		assert.deepEqual(otherErrors(page), []);
+	});
+
+	it("fits the message again when the card changes width, and keeps a pinch zoom otherwise", async () => {
+		const {display} = await openMailCard(page);
+		const view = display.$.body;
+		load(view, 600);
+		view.viewReady = true;
+
+		view.setZoom(1);
+		view.resizeHandler();
+		assert.equal(view.zoom, 1, "a resize at the same width (the recipients opening) keeps the pinch");
+
+		sizes(view, 740, 600);
+		view.resizeHandler();
+		assert.deepEqual(drawn(view), {zoom: 1, transform: "scale(1)", clipbox: "600px"}, "turned to landscape: the newsletter fits as it is");
+
+		sizes(view, 300, 600);
+		view.resizeHandler();
+		assert.deepEqual(drawn(view), {zoom: 0.5, transform: "scale(0.5)", clipbox: "300px"}, "narrower: scaled down to the new width");
+		assert.deepEqual(otherErrors(page), []);
+	});
+
+	it("keeps a mail's own CSS to the message, out of the app around it", async () => {
+		// A newsletter's "* { box-sizing: border-box }" shrank the sender's
+		// picture inside its frame and the recipients button under its arrow.
+		const {display} = await openMailCard(page);
+		const view = display.$.body;
+		const html = view.sanitizeHtml(
+			"<html><head><link rel=\"stylesheet\" href=\"https://example.org/x.css\">" +
+			"<style>@import url(https://example.org/y.css); * { box-sizing: border-box; } body { background: black; } " +
+			"html > body > p, .note { color: red; } @media (max-width: 600px) { td { width: 100%; } }</style></head>" +
+			"<body><p class=\"note\">Hi</p></body></html>");
+		view.$.wrapper.setContent(html);
+
+		const win = page.env.windows.find((w) => w.name === "mail").window;
+		const boxSizing = (node) => win.getComputedStyle(node).boxSizing;
+		assert.notEqual(boxSizing(display.$.avatarImage.hasNode()), "border-box", "the sender's picture");
+		assert.notEqual(boxSizing(display.$.ccBccButton.hasNode()), "border-box", "the recipients button");
+		assert.notEqual(win.getComputedStyle(win.document.body).backgroundColor, "rgb(0, 0, 0)", "the app's page");
+		const p = view.wrapperNode.querySelector("p");
+		assert.equal(boxSizing(p), "border-box", "the mail's own content still gets it");
+		assert.equal(win.getComputedStyle(p).color, "rgb(255, 0, 0)");
+
+		assert.doesNotMatch(html, /<link|@import/, "nothing loaded from outside");
+		assert.match(html, /\.divhtmlview-wrapper \* \{/);
+		assert.match(html, /\.divhtmlview-wrapper \{ background: black; \}/);
+		assert.match(html, /\.divhtmlview-wrapper > p, \.divhtmlview-wrapper \.note \{/);
+		assert.match(html, /@media \(max-width: 600px\) \{\n\.divhtmlview-wrapper td \{/);
+		assert.deepEqual(otherErrors(page), []);
+	});
+
+	it("makes a message fitted to the view no wider than the view", async () => {
+		const {display} = await openMailCard(page);
+		// 450 / 608 * 608 is a hair over 450 in floating point.
+		assert.equal(load(display.$.body, 608).clipbox, "450px");
+	});
+});
