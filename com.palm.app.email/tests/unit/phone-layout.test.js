@@ -437,6 +437,60 @@ describe("Email opened from a new-mail dashboard", needsRoot, () => {
 			assert.equal(app.$.slidingPane.view.name, "bodySliding");
 			assert.deepEqual(otherErrors(page), []);
 		});
+
+		// The card was hidden (another app in front): the tap shows it again,
+		// and the shown card asks whether to put up first launch. On the Q25
+		// the answer came after the tapped message, and put the folder list
+		// or the empty placeholder over it.
+		it("keeps that message when the card was hidden and the first-launch check answers late", async () => {
+			const {app, display} = await openMailCard(page);
+			seedMessage(page);
+			app.$.slidingPane.setMultiView(false);
+			app.windowHiddenHandler();
+
+			app.windowParamsChanged(null, {params: {emailId: "m1"}});
+			app.windowShownHandler();
+			app.windowActivatedHandler();
+			await page.env.settle();
+			app._firstLaunchResponder(null, {showFirstLaunch: false});
+			await page.env.settle();
+
+			assert.equal(display.message && display.message._id, "m1");
+			assert.equal(app.$.slidingPane.view.name, "bodySliding");
+			assert.equal(app.$.body.$.pane.view.name, "message");
+			assert.deepEqual(otherErrors(page), []);
+		});
+
+		it("shows a message set right after the message was cleared", async () => {
+			// The answer can also come just before the message: then the
+			// cleared message's placeholder must not land on top afterwards.
+			const {app, display} = await openMailCard(page);
+			seedMessage(page);
+			await page.env.settle();
+			const [m1] = page.env.luna.db.query({from: "com.palm.email:1"});
+
+			app.$.body.setMessage(undefined);
+			app.$.body.setMessage(m1);
+			await page.env.settle();
+
+			assert.equal(display.message && display.message._id, "m1");
+			assert.equal(app.$.body.$.pane.view.name, "message");
+			assert.deepEqual(otherErrors(page), []);
+		});
+
+		it("still opens on the folders when shown again without a tap", async () => {
+			const {app} = await openMailCard(page);
+			app.$.slidingPane.setMultiView(false);
+			app.windowHiddenHandler();
+
+			app.windowShownHandler();
+			app._firstLaunchResponder(null, {showFirstLaunch: false});
+			await page.env.settle();
+
+			assert.equal(app.$.slidingPane.view.name, "folderSliding");
+			assert.equal(app.$.body.$.pane.view.name, "placeholder");
+			assert.deepEqual(otherErrors(page), []);
+		});
 	});
 
 	describe("on a tablet", () => {
