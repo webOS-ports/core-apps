@@ -388,12 +388,33 @@ enyo.kind({
         this.doViewReady();
     },
 
+    // Fits a newly loaded message to the view's width: scaled down if it is
+    // wider, at 1 if it is not. It starts from nothing of the message before:
+    // that one's zoom stayed when the new one fitted (a mail after a wide
+    // newsletter was drawn at the newsletter's 0.75 or less, a strip down the
+    // left of the pane), and its clipbox size decided where the new one wrapped
+    // and how much of it showed.
     fitWidth: function () {
+        this.$.wrapper.applyStyle("-webkit-transform", null);
+        this.$.clipbox.applyStyle("width", null);
+        this.$.clipbox.applyStyle("height", null);
+
         var viewWidth = this.hasNode().clientWidth;
         var contentWidth = this.wrapperNode.scrollWidth;
 
-        if (contentWidth > viewWidth) {
-            this.setZoom(viewWidth / contentWidth);
+        this.fittedWidth = viewWidth;
+        this.zoom = contentWidth > viewWidth ? viewWidth / contentWidth : 1;
+        this.zoomChanged();
+    },
+
+    // A card that changes width (the phone turned) fits the message to the
+    // new width. Not on other resizes, such as the recipients drawer opening
+    // above the body: those keep a zoom the user pinched.
+    resizeHandler: function () {
+        this.inherited(arguments);
+        var node = this.hasNode();
+        if (this.viewReady && node && this.wrapperNode && node.clientWidth && node.clientWidth !== this.fittedWidth) {
+            this.fitWidth();
         }
     },
 
@@ -424,7 +445,9 @@ enyo.kind({
         var viewWidth = this.hasNode().clientWidth;
         var contentWidth = this.wrapperNode.scrollWidth;
 
-        return Math.max(0.3, viewWidth / contentWidth);
+        // Never above the largest zoom: a view wider than the message would
+        // otherwise scale it up past 1.
+        return Math.min(this.getMaxZoom(), Math.max(0.3, viewWidth / contentWidth));
     },
 
     getMaxZoom: function () {
@@ -459,9 +482,15 @@ enyo.kind({
         this.$.wrapper.applyStyle("-webkit-transform", "scale(" + this.zoom + ")");
         this.$.wrapper.applyStyle("-webkit-transform-origin", "0 0");
 
-        // Change the size of the container to match the scaled size
-        this.$.clipbox.applyStyle("width", Math.ceil(this.zoom * contentWidth) + "px");
-        this.$.clipbox.applyStyle("height", Math.ceil(this.zoom * contentHeight) + "px");
+        // Change the size of the container to match the scaled size. Rounded
+        // to a thousandth first: a fit to the view's width (view / content *
+        // content) can come out a hair over the view in floating point, and
+        // ceil then made the clipbox 1px wider than the view, so it scrolled.
+        var scaled = function (size) {
+            return Math.ceil(Math.round(this.zoom * size * 1000) / 1000) + "px";
+        }.bind(this);
+        this.$.clipbox.applyStyle("width", scaled(contentWidth));
+        this.$.clipbox.applyStyle("height", scaled(contentHeight));
     },
 
     mouseholdHandler: function (sender, event) {

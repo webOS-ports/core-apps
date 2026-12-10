@@ -328,6 +328,16 @@ img {
     width: 100%;
 }
 
+/* The message itself. The WebView the legacy app drew it in gave it the
+   browser's 8px document margin; this is a div, so the text ran into the
+   card's edge. Inside the wrapper, so a mail scaled to fit keeps it, and
+   border-box, so it does not widen what is measured to fit. */
+.divhtmlview-wrapper {
+    padding: 8px;
+    -webkit-box-sizing: border-box;
+    box-sizing: border-box;
+}
+
 .mail-body-from-box {
     overflow: hidden;
     text-overflow: ellipsis;
