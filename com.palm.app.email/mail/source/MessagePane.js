@@ -531,7 +531,11 @@ enyo.kind({
         if (!messageLoader.message) {
             // Cleanup
             messageLoader.updateAttachments(null);
-            this.$.pane.selectViewByName("placeholder");
+            // At once, as MessageLoader.emailLoaded selects the message: a
+            // deferred placeholder came after a message set right after this
+            // one (the card shown again for a dashboard tap clears its message
+            // just before) and covered it.
+            this.$.pane.selectViewByName("placeholder", true);
             return;
         }
 

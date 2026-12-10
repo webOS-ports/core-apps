@@ -146,11 +146,20 @@ enyo.kind({
         var $$ = this.$;
         $$.body.reinitializeWebView();
 
-        $$.mail.resetList();
-        $$.body.showPlaceholder(true); // force placeholder (immediately) so it doesn't wait for animation
-        $$.body.setMessage(undefined);
+        // A launch that came with the card being shown again (a tap on a
+        // new-mail dashboard) has put its own folder and message up. The
+        // first-launch check answers when the card is shown, and its answer
+        // can come after that message: resetting here then left the folder
+        // list, or the empty placeholder, in place of the tapped message.
+        if (!this._launchedSinceHidden) {
+            $$.mail.resetList();
+            $$.body.showPlaceholder(true); // force placeholder (immediately) so it doesn't wait for animation
+            $$.body.setMessage(undefined);
+        }
         this.selectViewByName("slidingPane", true);
-        $$.slidingPane.selectViewImmediate($$.folderSliding); // FIXME(AK): causes wrong pane to be selected sometimes
+        if (!this._launchedSinceHidden) {
+            $$.slidingPane.selectViewImmediate($$.folderSliding); // FIXME(AK): causes wrong pane to be selected sometimes
+        }
 
         // XXX(AK): this line causes flicker after firstLaunchDone
         //this.selectView($$.slidingPane);
@@ -178,6 +187,7 @@ enyo.kind({
     },
     windowHiddenHandler: function () {
         this._appActivated = false;
+        this._launchedSinceHidden = false;
         var $$ = this.$;
         $$.body.disconnectWebView();
         $$.mail.blurSearchBox();
@@ -458,6 +468,9 @@ enyo.kind({
     },
 
     windowParamsChanged: function (inSender, event) {
+        if (event && event.params) {
+            this._launchedSinceHidden = true; // see _unhideMainApp
+        }
         if (this._appActivated) {
             this.handleLaunches(event && event.params, true);
             this._launchParams = undefined;
