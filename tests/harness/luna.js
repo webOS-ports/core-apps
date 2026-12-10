@@ -401,6 +401,28 @@ class Db8 {
 				return {returnValue: true, results};
 			}
 			case "merge": {
+				// By query: props go onto every match, nested objects merged as
+				// db8 merges them ({flags: {read: true}} keeps the other flags),
+				// and db8 answers with the count.
+				if (p.query) {
+					const deepMerge = (to, from) => {
+						for (const [k, v] of Object.entries(from)) {
+							if (v && typeof v === "object" && !Array.isArray(v) && to[k] && typeof to[k] === "object" && !Array.isArray(to[k])) {
+								deepMerge(to[k], v);
+							} else {
+								to[k] = v;
+							}
+						}
+					};
+					const found = this.query(Object.assign({}, p.query, {limit: Infinity}));
+					for (const cur of found) {
+						const before = JSON.parse(JSON.stringify(cur));
+						deepMerge(cur, JSON.parse(JSON.stringify(p.props || {})));
+						cur._rev = this.rev++;
+						this.stampRevSets(before, cur);
+					}
+					return {returnValue: true, count: found.length};
+				}
 				const results = [];
 				for (const o of p.objects) {
 					const cur = this.objects.get(o._id);
