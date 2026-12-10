@@ -504,6 +504,35 @@ describe("Email's message body width", needsRoot, () => {
 		assert.deepEqual(otherErrors(page), []);
 	});
 
+	it("keeps a mail's own CSS to the message, out of the app around it", async () => {
+		// A newsletter's "* { box-sizing: border-box }" shrank the sender's
+		// picture inside its frame and the recipients button under its arrow.
+		const {display} = await openMailCard(page);
+		const view = display.$.body;
+		const html = view.sanitizeHtml(
+			"<html><head><link rel=\"stylesheet\" href=\"https://example.org/x.css\">" +
+			"<style>@import url(https://example.org/y.css); * { box-sizing: border-box; } body { background: black; } " +
+			"html > body > p, .note { color: red; } @media (max-width: 600px) { td { width: 100%; } }</style></head>" +
+			"<body><p class=\"note\">Hi</p></body></html>");
+		view.$.wrapper.setContent(html);
+
+		const win = page.env.windows.find((w) => w.name === "mail").window;
+		const boxSizing = (node) => win.getComputedStyle(node).boxSizing;
+		assert.notEqual(boxSizing(display.$.avatarImage.hasNode()), "border-box", "the sender's picture");
+		assert.notEqual(boxSizing(display.$.ccBccButton.hasNode()), "border-box", "the recipients button");
+		assert.notEqual(win.getComputedStyle(win.document.body).backgroundColor, "rgb(0, 0, 0)", "the app's page");
+		const p = view.wrapperNode.querySelector("p");
+		assert.equal(boxSizing(p), "border-box", "the mail's own content still gets it");
+		assert.equal(win.getComputedStyle(p).color, "rgb(255, 0, 0)");
+
+		assert.doesNotMatch(html, /<link|@import/, "nothing loaded from outside");
+		assert.match(html, /\.divhtmlview-wrapper \* \{/);
+		assert.match(html, /\.divhtmlview-wrapper \{ background: black; \}/);
+		assert.match(html, /\.divhtmlview-wrapper > p, \.divhtmlview-wrapper \.note \{/);
+		assert.match(html, /@media \(max-width: 600px\) \{\n\.divhtmlview-wrapper td \{/);
+		assert.deepEqual(otherErrors(page), []);
+	});
+
 	it("makes a message fitted to the view no wider than the view", async () => {
 		const {display} = await openMailCard(page);
 		// 450 / 608 * 608 is a hair over 450 in floating point.

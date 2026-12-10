@@ -286,7 +286,92 @@ enyo.kind({
     sanitizeHtml: function (unsafeHtml) {
     	   var rEx = new RegExp("<(script|object|embed|iframe)[^>]*>([\\S\\s]*?)<\/(script|object|embed|iframe)>", "gim");
     	   
-    	   return unsafeHtml.replace(rEx,"");
+        var html = unsafeHtml.replace(rEx, "");
+        return this.styleScope ? this.scopeStyles(html, this.styleScope) : html;
+    },
+
+    // A mail's <style> is put into the app's own page with the rest of it, so
+    // its rules applied to the whole card: a newsletter's
+    // "* { box-sizing: border-box }" shrank the sender's picture inside its
+    // frame and the recipients button under its arrow, for as long as the mail
+    // was open, and a dark-mode "body { background }" would have coloured the
+    // app. Every rule is narrowed to the message (scope); html, body and :root
+    // become the message itself. @import and stylesheet links are dropped (they
+    // load from outside); @font-face and @keyframes are kept as they are.
+    scopeStyles: function (html, scope) {
+        var that = this;
+        html = html.replace(/<link\b[^>]*\brel\s*=\s*["']?stylesheet[^>]*>/gi, "");
+        return html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi, function (all, open, css, close) {
+            return open + that.scopeCss(css, scope) + close;
+        });
+    },
+
+    scopeCss: function (css, scope) {
+        // Parsed by the page itself, in a sheet that applies to nothing
+        // (media "not all") and is gone again right after. @import goes before
+        // that, so that parsing it fetches nothing.
+        var style = document.createElement("style");
+        style.media = "not all";
+        style.textContent = css.replace(/@import\b[^;]*;?/gi, "");
+        document.head.appendChild(style);
+        try {
+            return style.sheet ? this.scopeRules(style.sheet.cssRules, scope) : "";
+        } finally {
+            document.head.removeChild(style);
+        }
+    },
+
+    scopeRules: function (rules, scope) {
+        var out = "";
+        for (var i = 0; i < rules.length; i++) {
+            var rule = rules[i];
+            if (rule.selectorText !== undefined && rule.style) {
+                out += this.scopeSelectors(rule.selectorText, scope) + " { " + rule.style.cssText + " }\n";
+            } else if (rule.cssRules && (rule.media || rule.conditionText !== undefined)) {
+                // @media, @supports
+                var condition = rule.media ? rule.media.mediaText : rule.conditionText;
+                var at = rule.media ? "@media " : "@supports ";
+                out += at + condition + " {\n" + this.scopeRules(rule.cssRules, scope) + "}\n";
+            } else if (/^@(font-face|(-webkit-)?keyframes)\b/i.test(rule.cssText)) {
+                out += rule.cssText + "\n";
+            }
+            // anything else (@import, @page, @charset, ...) is left out
+        }
+        return out;
+    },
+
+    scopeSelectors: function (selectorText, scope) {
+        // Split at the commas between selectors, not those inside :is(...) or [...]
+        var parts = [], depth = 0, start = 0;
+        for (var i = 0; i < selectorText.length; i++) {
+            var c = selectorText.charAt(i);
+            if (c === "(" || c === "[") {
+                depth++;
+            } else if (c === ")" || c === "]") {
+                depth--;
+            } else if (c === "," && depth === 0) {
+                parts.push(selectorText.slice(start, i));
+                start = i + 1;
+            }
+        }
+        parts.push(selectorText.slice(start));
+        return parts.map(function (sel) {
+            sel = sel.trim();
+            // html, body and :root are the message: "body" is the scope itself,
+            // "body .x" a descendant of it, "body.dark" the scope with that
+            // class (which it does not have, as the mail's body did)
+            var root = sel.match(/^(?:(?::root|html)(?![\w-])\s*(?:>\s*(?=body(?![\w-])))?)?(?:body(?![\w-]))?/i)[0];
+            if (!root) {
+                return scope + " " + sel;           // a descendant of the message
+            }
+            var rest = sel.slice(root.length);
+            if (!rest.trim()) {
+                return scope;
+            }
+            return /^\s/.test(rest) || /^[>+~]/.test(rest)
+                ? scope + " " + rest.trim()         // body .x, html > body > p
+                : scope + rest;                     // body.dark, html.x
+        }).join(", ");
     },
 
     sanitizeText: function (unsafeText) {
@@ -304,6 +389,9 @@ enyo.kind({
     kind: "InlineHtmlView",
 
     className: "divhtmlview",
+
+    // A mail's own CSS applies inside the wrapper only (scopeStyles)
+    styleScope: ".divhtmlview-wrapper",
 
     components: [
         /* clipbox lets us explicitly size the content (based on scaling calculations) */
