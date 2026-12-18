@@ -491,6 +491,23 @@ describe("Email opened from a new-mail dashboard", needsRoot, () => {
 			assert.equal(app.$.body.$.pane.view.name, "placeholder");
 			assert.deepEqual(otherErrors(page), []);
 		});
+
+		it("opens on the folders when the launcher shows it again, whatever pane it was left on", async () => {
+			const {app} = await openMailCard(page);
+			app.$.slidingPane.setMultiView(false);
+			app.$.slidingPane.selectViewImmediate(app.$.mailSliding);
+			app.windowHiddenHandler();
+
+			// What the shell passes with every launch, a tap on the icon too.
+			app.windowParamsChanged(null, {params: {displayAffinity: 0, instanceId: "3feaa647"}});
+			app.windowShownHandler();
+			app._firstLaunchResponder(null, {showFirstLaunch: false});
+			await page.env.settle();
+
+			assert.equal(app.$.slidingPane.view.name, "folderSliding");
+			assert.equal(app.$.body.$.pane.view.name, "placeholder");
+			assert.deepEqual(otherErrors(page), []);
+		});
 	});
 
 	describe("on a tablet", () => {

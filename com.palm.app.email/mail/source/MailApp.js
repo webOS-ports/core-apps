@@ -468,7 +468,11 @@ enyo.kind({
     },
 
     windowParamsChanged: function (inSender, event) {
-        if (event && event.params) {
+        // Only a launch that names what to show: the shell hands every
+        // launch its own keys (displayAffinity, instanceId), so params alone
+        // say nothing, and a plain tap on the launcher icon then kept the
+        // emptied list or message pane up instead of the folders.
+        if (event && event.params && (event.params.emailId || event.params.folderId)) {
             this._launchedSinceHidden = true; // see _unhideMainApp
         }
         if (this._appActivated) {
