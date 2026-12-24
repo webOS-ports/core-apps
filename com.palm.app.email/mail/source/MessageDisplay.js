@@ -143,7 +143,12 @@ enyo.kind({
                 ]}
             ]},
             // end email header
-            {name: "body", kind: "DivHtmlView", showing: true, onViewReady: "viewReady", onLinkClick: "openLink"}, 
+            {name: "remoteImagesBar", kind: "HFlexBox", align: "center", showing: false, className: "mail-remote-images-bar",
+                style: "background-color:#EEEEEE; border-bottom: 1px solid rgba(0, 0, 0, 0.199219); padding: 6px 14px;", components: [
+                {flex: 1, style: "font-size:14px;", content: $L("Images in this message were not shown.")},
+                {name: "loadImagesButton", kind: "Button", className: "enyo-button-light", caption: $L("Load Images"), onclick: "loadRemoteImages"}
+            ]},
+            {name: "body", kind: "DivHtmlView", showing: true, onViewReady: "viewReady", onLinkClick: "openLink"},
             {name: "messageErrors", kind: "Pane", showing: false, flex: 1, components: [
                 {name: "downloadError", className: "body-placeholder", style: "text-align: center; background:white;", pack: "center", kind: "VFlexBox", components: [
                     {kind: "Image", src: "../images/list-error.png"},
@@ -589,6 +594,15 @@ enyo.kind({
         var emailData = email.data;
         //this.$.from.setContent(emailData.from.name || emailData.from.addr);
 
+        // New message: block remote content again and hide the Load Images bar.
+        this._remoteContentAllowed = false;
+        if (this.$.body.setAllowRemoteContent) {
+            this.$.body.setAllowRemoteContent(false);
+        }
+        if (this.$.remoteImagesBar) {
+            this.$.remoteImagesBar.setShowing(false);
+        }
+
         var date = new Date(emailData.timestamp);
         this._updateHeaderWithDate(date);
 
@@ -637,8 +651,49 @@ enyo.kind({
 
         }*/
         var body = email.getBodyPart();
+
+        // Build a mapping of "cid:<contentId>" -> local attachment path so the
+        // HtmlView can rewrite inline <img src="cid:..."> to the file on disk.
+        var cidMap = {};
+        var parts = email.getParts();
+        if (parts) {
+            parts.forEach(function (p) {
+                if (p.contentId && (p.type === 'attachment' || p.type === 'inline')) {
+                    cidMap["cid:" + p.contentId] = p.path || "";
+                }
+            });
+        }
+        this.$.body.setCidMap(cidMap);
+
+        // Remember what we last rendered so the "Load Images" affordance can
+        // re-render the same message with remote content allowed.
+        this._lastBodyEmail = email;
+        this._lastBodyIsQuoting = isQuoting;
+
         //this.$.body.loadUrl("file://" + body.path, body.mimeType);
         this.$.body.loadUrl(body.path, body.mimeType);
+    },
+
+    // Called when the body HtmlView has finished rendering (onViewReady).
+    // Reveal the "Load Images" bar if remote content was blocked.
+    viewReady: function () {
+        if (this.$.remoteImagesBar) {
+            var blocked = this.$.body.wasRemoteContentBlocked && this.$.body.wasRemoteContentBlocked();
+            this.$.remoteImagesBar.setShowing(!!blocked && !this._remoteContentAllowed);
+            this.resize();
+        }
+    },
+
+    // "Load Images" tapped: allow remote content and re-render the message.
+    loadRemoteImages: function () {
+        this._remoteContentAllowed = true;
+        if (this.$.body.setAllowRemoteContent) {
+            this.$.body.setAllowRemoteContent(true);
+        }
+        this.$.remoteImagesBar.setShowing(false);
+        if (this._lastBodyEmail) {
+            this.setBody(this._lastBodyEmail, this._lastBodyIsQuoting);
+        }
     },
     _buildMessageHTML: function (path, mimeType, replyOrForward) {
 

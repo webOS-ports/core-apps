@@ -29,7 +29,10 @@ enyo.kind({
 
     published: {
         cidMap: {},
-        allowRemoteContent: true
+        // Remote (http/https) images are blocked by default for privacy
+        // (tracking pixels); the message display offers a "Load Images"
+        // affordance that flips this to true and re-renders.
+        allowRemoteContent: false
     },
 
     create: function () {
@@ -285,9 +288,15 @@ enyo.kind({
     
     sanitizeHtml: function (unsafeHtml) {
     	   var rEx = new RegExp("<(script|object|embed|iframe)[^>]*>([\\S\\s]*?)<\/(script|object|embed|iframe)>", "gim");
-    	   
+
         var html = unsafeHtml.replace(rEx, "");
-        return this.styleScope ? this.scopeStyles(html, this.styleScope) : html;
+        if (this.styleScope) {
+            html = this.scopeStyles(html, this.styleScope);
+        }
+        // Fix up <img> sources: rewrite inline cid: references to the local
+        // file path and block remote images unless allowed.
+        html = this.rewriteImageSources(html);
+        return html;
     },
 
     // A mail's <style> is put into the app's own page with the rest of it, so
@@ -372,6 +381,77 @@ enyo.kind({
                 ? scope + " " + rest.trim()         // body .x, html > body > p
                 : scope + rest;                     // body.dark, html.x
         }).join(", ");
+    },
+
+    // Rewrite the src of every <img> in the (already script-stripped) html.
+    //  - "cid:ID" references are mapped to the local file path from cidMap;
+    //    if there's no path, the src is dropped (so layout isn't broken).
+    //  - remote http(s) images are kept only when allowRemoteContent is true;
+    //    otherwise the src is dropped and remoteContentWasBlocked is set.
+    // The html is injected into the app DOM (not a sandboxed iframe), so this
+    // is intentionally self-contained and does not rely on the HtmlSanitizer
+    // module (which is not present in this port).
+    rewriteImageSources: function (unsafeHtml) {
+        var self = this;
+
+        return unsafeHtml.replace(/<img\b[^>]*>/gi, function (imgTag) {
+            // Operate on the first src="..." / src='...' / src=... in the tag.
+            return imgTag.replace(/(\bsrc\s*=\s*)("([^"]*)"|'([^']*)'|([^\s>]+))/i,
+                function (whole, prefix, rawValue, dq, sq, uq) {
+                    var url = (dq !== undefined) ? dq : ((sq !== undefined) ? sq : uq);
+                    var mapped = self.mapImageUrl(url);
+
+                    if (mapped === null || mapped === "") {
+                        // Drop the src entirely; leave the rest of the tag intact.
+                        return "";
+                    }
+
+                    return prefix + '"' + mapped + '"';
+                });
+        });
+    },
+
+    // Returns the url to use for an <img> src, or null to drop the src.
+    mapImageUrl: function (url) {
+        if (!url) {
+            return null;
+        }
+
+        if (this.CID_REGEX.test(url)) {
+            // Inline attachment: map "cid:ID" -> local file path.
+            var path = (this.cidMap && this.cidMap[url]) || "";
+            if (!path) {
+                // Fall back to a lookup by the bare content id.
+                path = (this.cidMap && this.cidMap[url.substr(4)]) || "";
+            }
+            if (!path) {
+                return null; // not downloaded yet / unknown: no src
+            }
+            return this._toFileUrl(path);
+        }
+
+        if (this.VALID_RESOURCE_URL_REGEX.test(url)) {
+            // Remote image.
+            if (this.allowRemoteContent) {
+                return url;
+            }
+            this.remoteContentWasBlocked = true;
+            return null;
+        }
+
+        // Anything else (data:, already-local file:, relative) is left as-is.
+        return url;
+    },
+
+    // Turn a bare filesystem path into a file:// url the DOM can load.
+    _toFileUrl: function (path) {
+        if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
+            return path; // already has a scheme (file:, http:, data:, ...)
+        }
+        if (path.charAt(0) === "/") {
+            return "file://" + path;
+        }
+        return path;
     },
 
     sanitizeText: function (unsafeText) {

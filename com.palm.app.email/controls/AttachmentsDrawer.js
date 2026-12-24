@@ -675,6 +675,25 @@ enyo.kind({
         });
         this._progressUpdate(this, this.$.sharedAttachment.getProgress(), this.$.sharedAttachment.getPath());
 
+        // Auto-fetch inline images so they can be rendered in the body. Only
+        // start a download when the part isn't already on disk; the underlying
+        // _UniqueAttachment guards against concurrent duplicate downloads, and
+        // once the path is known this check is skipped, so we don't loop.
+        if (this._isInlineImage(this.part) && !this.$.sharedAttachment.getPath()) {
+            this.$.sharedAttachment.download();
+        }
+
+    },
+
+    // True if the part is an inline attachment that is an image.
+    _isInlineImage: function (part) {
+        if (!part || part.type !== 'inline') {
+            return false;
+        }
+        if (part.mimeType && /^image\//i.test(part.mimeType)) {
+            return true;
+        }
+        return !!(part.name && /\.(jpe?g|png|gif)$/i.test(part.name));
     },
 
     _progressUpdate: function (inSender, progress, path) {
