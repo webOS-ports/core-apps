@@ -120,6 +120,32 @@
     -webkit-background-size: 100% 100%;
 }
 
+/* The enyo list framework turns list-item text white on selection, but the
+   selected row background here (down-bg.png) is light -- that gave the
+   reported white-on-white subject. Restore the row's design text colors on
+   the selected (active-msg) row. */
+.active-msg .mail-subject,
+.active-msg .mail-from {
+    color: #333333 !important;
+}
+
+.active-msg .mail-blurb,
+.active-msg .mail-when {
+    color: #828282 !important;
+}
+
+.active-msg .mail-when-month {
+    color: #0066cc !important;
+}
+
+.active-msg .mail-when-day {
+    color: #333333 !important;
+}
+
+.active-msg .mail-when-time {
+    color: #666666 !important;
+}
+
 .folder-list .enyo-item.enyo-held,
 .mail-list .enyo-item.enyo-held {
     border-top-color: transparent;

@@ -117,6 +117,25 @@ img {
   padding: 17px 4px;*/
 }
 
+/* The framework AtomizingInput container (To:/CC:/BCC: recipient fields) is a
+   -webkit-inline-box, so it shrinks to its content and the typed addresses get
+   clipped into a narrow strip. Make it fill the row so recipients have the
+   full width. */
+.toRow .enyo-atomizing-input-container,
+.ccRow .enyo-atomizing-input-container,
+.bccRow .enyo-atomizing-input-container,
+.enyo-row .enyo-atomizing-input-container {
+    display: -webkit-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    -webkit-box-sizing: border-box;
+}
+
+.enyo-row .enyo-atomizing-input {
+    -webkit-box-flex: 1;
+    flex: 1;
+}
+
 .compose-subject input {
     /*width: 742px;*/
     /*margin: -10px -24px -12px -8px;*/

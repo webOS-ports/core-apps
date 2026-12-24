@@ -137,8 +137,22 @@ palmMail = {
      * @param {Function} inCallback -- success callback
      */
     sendMail: function (email, acct, onSuccess) {
-        var args = JSON.stringify({accountId: acct.getId(), email: email});
-        EmailApp.Util.callService('palm://com.palm.smtp/sendMail',
+        var accountId = acct.getId();
+
+        // Route outgoing mail by transport. ActiveSync (EAS) accounts send
+        // through their own service (which also talks to Exchange for calendar,
+        // contacts, GAL, etc.); POP/IMAP accounts send through the SMTP
+        // transport. Previously every account was hard-coded to
+        // com.palm.smtp/sendMail, so Exchange mail never left the outbox.
+        var provider = enyo.application.accounts.getProvider(accountId);
+        var sendUrl = 'palm://com.palm.smtp/sendMail';
+        if (provider && provider.implementation &&
+            provider.implementation.indexOf("com.palm.eas") !== -1) {
+            sendUrl = provider.implementation + "sendMail";
+        }
+
+        var args = JSON.stringify({accountId: accountId, email: email});
+        EmailApp.Util.callService(sendUrl,
             args,
             onSuccess
         );
