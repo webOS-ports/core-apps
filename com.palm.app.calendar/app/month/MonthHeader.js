@@ -51,11 +51,16 @@ enyo.kind({
         ui.dateHeader.setDate(new Date(date));
     },
 
+    // The weekdays' names: in full, or "Mon" on a phone, where seven columns leave each some 60 px.
+    dayNames: function dayNames() {
+        return this.G11N.fmts.dateTimeHash[Utilities.isPhone() ? "medium" : "long"].day;
+    },
+
     startOfWeekChanged: function startOfWeekChanged(oldStartOfWeek) {
         if (this.startOfWeek === oldStartOfWeek) {
             return;
         }
-        var dayFormats = this.G11N.fmts.dateTimeHash["long"].day,
+        var dayFormats = this.dayNames(),
             headers = this.$.weekHeader.getComponents(),
             startOfWeek = this.startOfWeek,
             weekLength = dayFormats.length;
@@ -66,7 +71,7 @@ enyo.kind({
     },
 
     makeDayHeaders: function makeDayHeaders() {
-        var dayFormats = this.G11N.fmts.dateTimeHash["long"].day,
+        var dayFormats = this.dayNames(),
             weekLength = dayFormats.length,
             weekHeader = this.$.weekHeader;
         for (var day, dayIndex, i = 0; i < weekLength; ++i) {

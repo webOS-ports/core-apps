@@ -65,6 +65,8 @@ enyo.kind({
     create: function create() {
         this.inherited(arguments);
         enyo.application.watch({agendaMode: this});
+        // On a phone the week's dates share one row with the Agenda button: the short form where the long one does not fit.
+        Utilities.isPhone() && this.$.dateHeader.setFit(true);
         this.dateChanged();
     },
 

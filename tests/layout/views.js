@@ -52,6 +52,33 @@ const ALARM = {_kind: "com.palm.clock.alarm:1", key: "clockAlarm1", title: "Wake
 	hour: 7, minute: 0, niceTime: "7:00", niceDay: "Weekdays", enabled: true,
 	alarmSoundFile: "/usr/palm/sounds/alert.wav", alarmSoundTitle: "Alert", snoozed: false, hideSnoozeTime: false};
 
+// First Launch has been shown (enyo lib/accounts, check-first-launch.js).
+const CALENDAR_LAUNCHED = {_kind: "com.palm.firstlaunch:1", appId: "com.palm.app.calendar"};
+
+// A step run once Calendar's views are up, which on a busy host can be after
+// the first settle (or after 15 s, for the check to report what is there).
+function calendarUp(code) {
+	return "return new Promise(function (done) { var t = Date.now(); (function go() {" +
+		"if (!(window.enyo && enyo.$ && enyo.$.appView_calendarView)) {" +
+		"if (Date.now() - t > 15000) { done(); return; } setTimeout(go, 100); return; }" +
+		code + " done(); })(); });";
+}
+
+// A step that has Calendar's ReminderManager show a reminder, as it does when
+// an event's alarm comes up. It waits for the app: with a view of another
+// window the steps do not wait for the card.
+function calendarReminder(attendees) {
+	return "return new Promise(function (done) { (function go() {" +
+		"var app = enyo.application;" +
+		"if (!app || !app.share || !app.reminderManager) { setTimeout(go, 100); return; }" +
+		"var r = {_id: 'r1', eventId: 'e1', subject: 'Quarterly planning with the whole team', " +
+		"location: 'Meeting room 4, second floor, east wing', startTime: Date.now() + 900000, " +
+		"endTime: Date.now() + 4500000, attendees: " + JSON.stringify(attendees) + "};" +
+		"app.share({reminderState: {current: r, dashboardReminders: []}}, {keep: true});" +
+		"app.reminderManager.openReminderWindow(r);" +
+		"done(); })(); });";
+}
+
 const EXTRA = [
 	{app: "com.palm.app.clock", name: "alarms", launch: {action: "alarms"}},
 	{app: "com.palm.app.clock", name: "alarms-one",
@@ -72,6 +99,28 @@ const EXTRA = [
 				p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds())};
 		},
 		window: "dashAlarm\\.html"},
+	// Calendar past First Launch: its day, week and month, the event form
+	// (down to Repeat and Alerts, the widest row) and the preferences.
+	{app: "com.palm.app.calendar", name: "day", setup: (luna) => luna.db.seed([CALENDAR_LAUNCHED]),
+		steps: [calendarUp("")]},
+	{app: "com.palm.app.calendar", name: "week", setup: (luna) => luna.db.seed([CALENDAR_LAUNCHED]),
+		steps: [calendarUp("enyo.$.appView_calendarView.switchView(1);")]},
+	{app: "com.palm.app.calendar", name: "month", setup: (luna) => luna.db.seed([CALENDAR_LAUNCHED]),
+		steps: [calendarUp("enyo.$.appView_calendarView.switchView(2);")]},
+	{app: "com.palm.app.calendar", name: "event", setup: (luna) => luna.db.seed([CALENDAR_LAUNCHED]),
+		steps: [calendarUp("enyo.$.appView.createTimedEvent();")]},
+	{app: "com.palm.app.calendar", name: "event-repeat", setup: (luna) => luna.db.seed([CALENDAR_LAUNCHED]),
+		steps: [calendarUp("enyo.$.appView.createTimedEvent();"),
+			"enyo.$.appView.$.editView.$.contentScroller.setScrollTop(330);"]},
+	{app: "com.palm.app.calendar", name: "prefs", setup: (luna) => luna.db.seed([CALENDAR_LAUNCHED]),
+		steps: [calendarUp("enyo.$.appView.showPreferences();")]},
+	// An event's reminder, the popup alert ReminderManager opens: alone, and
+	// with attendees to write to (a taller window with one more button).
+	{app: "com.palm.app.calendar", name: "reminder", setup: (luna) => luna.db.seed([CALENDAR_LAUNCHED]),
+		steps: [calendarReminder([])], window: "reminder\\.html"},
+	{app: "com.palm.app.calendar", name: "reminder-attendees", setup: (luna) => luna.db.seed([CALENDAR_LAUNCHED]),
+		steps: [calendarReminder([{organizer: true, email: "ann@example.org"}, {email: "bob@example.org"}])],
+		window: "reminder\\.html"},
 	// The image's file manager lists a folder through its own service, which
 	// the fake bus does not know; answered as com.palm.stark.files.service's
 	// list does (files.js): {ok, path, entries: [{n, d, s, m}]}.

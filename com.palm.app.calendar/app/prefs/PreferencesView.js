@@ -59,7 +59,11 @@ enyo.kind({
 enyo.kind({
     name     : "calendar.prefs.CalendarPicker",
     kind     : enyo.ListSelector,
-    textAlign: "left"
+    textAlign: "left",
+    create   : function create() {
+        this.inherited(arguments);
+        this.$.itemContainer.addClass("calendar-selector-item");    // AppView.css
+    }
 });
 
 /*

@@ -49,6 +49,9 @@ DEBUG = !!(enyo.args && enyo.args.debug);	// moved out of depends.js: the enyo b
     function showView(isFirstLaunch) {
         var view;
 
+        // PhoneLayout.css. On the body, not the view: the dialogs are rendered beside the view.
+        Utilities.isPhone() && window.document.body.classList.add("calendar-phone");
+
         if (isFirstLaunch) {                                                    // If this is the Calendar application's first launch:
             view = enyoApp.view = firstLaunchView = new calendar.FirstLaunchView();					//		Create the First Launch view.
         } else {                                                                // Otherwise:

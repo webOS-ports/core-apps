@@ -162,7 +162,7 @@ AccountPreferences.LOOKBACK_1_MONTH = 30;
 AccountPreferences.LOOKBACK_FOREVER = 0;
 
 AccountPreferences.NO_SIGNATURE_BY_USER = '<div id="no_signature" style="overflow:hidden;"></div>';
-AccountPreferences.DEFAULT_SIG = $L("-- Sent from my HP TouchPad");
+AccountPreferences.DEFAULT_SIG = $L("-- Sent from LuneOS");
 
 AccountPreferences.NOTIFICATION_MUTE = "mute";
 AccountPreferences.NOTIFICATION_SYSTEM = "system";

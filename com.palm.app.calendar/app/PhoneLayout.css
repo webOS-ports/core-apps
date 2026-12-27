@@ -1,0 +1,230 @@
+/* @@@LICENSE
+*
+*      Copyright (c) 2026 Herman van Hazendonk <github.com@herrie.org>
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+* http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*
+* LICENSE@@@ */
+
+/* Phone (deviceInfo.tabletUi false; calendar.js puts calendar-phone on the
+   body). The app was laid out for the TouchPad's 1024 px; a phone's card is
+   some 400 to 450 CSS px wide and, on one with a keyboard, as low as 340. */
+
+/* The calendars bar */
+.calendar-phone .calendar {
+	-webkit-background-size	: auto 108px;	/* the bar's leather 46 px high */
+}
+.calendar-phone .calendar .calendarList {
+	height					: 46px;
+}
+.calendar-phone .calendar .toggles,
+.calendar-phone .calendar .toggles .container {
+	min-height				: 44px;
+}
+.calendar-phone .calendar .toggles .container {
+	margin-left				: 6px;
+}
+.calendar-phone .calendar .toggles .toggle {
+	margin-top				: 0;
+	width					: 58px;
+}
+.calendar-phone .calendar .toggles .legend {
+	margin-top				: 4px;
+}
+.calendar-phone .calendar .toggleAllButton {
+	font-size				: 14px;
+	margin					: 4px 6px 0 4px;
+}
+
+/* The views and the buttons below them */
+.calendar-phone .calendar .view {
+	margin					: 0 4px;
+}
+.calendar-phone .calendar .view-controls {
+	height					: 42px;
+	padding					: 0 4px;
+}
+.calendar-phone .calendar .view-controls .enyo-button {
+	font-size				: 14px;
+	white-space				: nowrap;
+}
+.calendar-phone .calendar .Rbutton .enyo-radiobutton {
+	min-width				: 48px;
+}
+
+/* Day */
+.calendar-phone .calendar .day .header {
+	font-size				: 22px;
+	height					: 36px;
+	line-height				: 34px;
+	padding					: 2px 6px 6px 8px;
+}
+.calendar-phone .calendar .day .header .today,
+.calendar-phone .calendar .week-view .week-header .today {
+	font-size				: 14px;
+	margin					: 0 0 0 6px;
+}
+.calendar-phone .calendar .day .allday-header {
+	padding-left			: 8px;
+}
+.calendar-phone .calendar .hour {
+	padding					: 0 4px;
+}
+.calendar-phone .calendar .hourLabels {
+	width					: 44px;
+}
+.calendar-phone .calendar .hourLabelBlock .label {
+	left					: 8px;
+}
+.calendar-phone .calendar .hourLabelBlock .halfMarker {
+	left					: 12px;
+}
+.calendar-phone .calendar .day .event-item .label,
+.calendar-phone .calendar .week-view .event-item .label,
+.calendar-phone .calendar .week-view .empty-day-label {
+	margin-left				: 10px;
+}
+.calendar-phone .calendar .day .event-item .legend,
+.calendar-phone .calendar .week-view .event-item .legend {
+	margin-left				: 6px;
+}
+
+/* Week */
+.calendar-phone .calendar .week-view .week-header {
+	display					: -webkit-box;
+	-webkit-box-align		: center;
+	padding					: 4px 2px 6px 4px;
+}
+.calendar-phone .calendar .week-view .week-header .date {
+	-webkit-box-flex		: 1;
+	font-size				: 20px;
+	padding					: 0;
+	width					: 0;
+}
+.calendar-phone .calendar .week-view .days-header {
+	font-size				: 11px;
+	padding-left			: 46px;
+}
+.calendar-phone .calendar .week-view .days-header .day {
+	padding-bottom			: 4px;
+	text-align				: center;
+}
+.calendar-phone .calendar .week-view .week-hours .days {
+	left					: 44px !important;
+}
+.calendar-phone .calendar .week-view .week-hours .allday-header {
+	padding-left			: 4px;
+}
+.calendar-phone .events-header {
+	margin-left				: -4px;
+	width					: 44px;
+}
+.calendar-phone .calendar .week-view .date-label {
+	font-size				: 20px;
+}
+
+/* Month, after the phones' own calendar (the Veer's rows were 35 px): the
+   day's number bold in the middle of its cell and under it, where that one
+   had its busy bars, a dot for each event in its calendar's colour. */
+.calendar-phone .calendar .month .header .date {
+	font-size				: 20px;
+	padding					: 4px 4px 0;
+}
+.calendar-phone .calendar .month .header .weeks {
+	font-size				: 12px;
+	font-weight				: bold;
+	margin					: 2px 0;
+	text-align				: center;
+}
+.calendar-phone .calendar .month .day {
+	font-size				: 15px;
+	font-weight				: bold;
+	line-height				: 17px;
+	min-height				: 0;
+	padding					: 0 2px;
+	text-align				: center;
+}
+.calendar-phone .calendar .month .day .events {
+	height					: 9px;
+	line-height				: 9px;
+	overflow				: hidden;
+	white-space				: nowrap;
+}
+.calendar-phone .calendar .month .day .all-day-event,
+.calendar-phone .calendar .month .day .event {
+	display					: inline-block;
+	font-size				: 0;
+	height					: 9px;
+	margin-right			: 1px;
+	padding					: 0;
+	vertical-align			: top;
+	width					: 9px;
+}
+.calendar-phone .calendar .month .day .event:before {
+	top						: 0;
+}
+.calendar-phone .calendar .month .day .more-events {
+	display					: none;
+}
+
+/* The event form */
+.calendar-phone .calendar .edit .content-container {
+	margin					: 8px 6px 10px;
+}
+.calendar-phone .calendar .edit .spacer {
+	margin-left				: 4px;
+}
+/* Repeat and Alerts share the row's width, whatever it is */
+.calendar-phone .calendar .edit .repeat-alert-space {
+	margin-right			: 4px;
+}
+.calendar-phone .calendar .edit .repeat-alert-space,
+.calendar-phone .calendar .edit .repeat-alert-space + .enyo-vflexbox,
+.calendar-phone .calendar .edit .list-selector,
+.calendar-phone .calendar .edit .alert-list {
+	-webkit-box-flex		: 1;
+	width					: 0;
+}
+.calendar-phone .calendar .edit .repeat-alert-space + .enyo-vflexbox {
+	margin-right			: 8px;
+}
+.calendar-phone .calendar .edit .btn-cancel,
+.calendar-phone .calendar .edit .btn-done {
+	-webkit-box-flex		: 1;
+	min-width				: 0;
+	width					: 0;
+}
+.calendar-phone .calendar .edit .btn-del-edit {
+	margin-bottom			: 12px;
+}
+
+/* Preferences: an account's address gives way to its name */
+.calendar-phone .prefs .accounts-list-item .email-address {
+	max-width				: 45%;
+	overflow				: hidden;
+	text-overflow			: ellipsis;
+}
+
+/* An event's details: the buttons in one row, the room goes to the event */
+.calendar-phone .calendar-detail-view .detail-view-buttons {
+	-webkit-box-orient		: horizontal;
+}
+.calendar-phone .calendar-detail-view .detail-view-buttons .enyo-button {
+	height					: auto !important;	/* over the 0 px a column's flexed child is given */
+	width					: 0;
+}
+.calendar-phone .calendar-detail-view .detail-view-subject {
+	height					: auto;
+	max-height				: 46px;
+	min-height				: 23px;
+}

@@ -40,6 +40,10 @@ enyo.kind({
     name        : "calendar.edit.CalendarSelector",
     kind        : enyo.CustomListSelector,
     itemKind    : "calendar.edit.ColorNameIconItem",
+    create      : function create() {
+        this.inherited(arguments);
+        this.$.itemContainer.addClass("calendar-selector-item");    // AppView.css
+    },
     setItemProps: function (inItem) {
         this.inherited(arguments);
         this.item.setIcon(inItem.iconSrc);
@@ -125,7 +129,8 @@ enyo.kind({
             //Scroller....
             {name: "contentContainer", className: "content-container", components: [
                 {kind: enyo.RowGroup, className: "group", components: [
-                    {name: "subject", kind: enyo.RichText, hint: $L("Event Name"), className: "event-name", onblur: "editSubject", autoLinking: true, allowHtml: true, onkeydown: "ignoreNewLines", inputClassName: "event-name-input", maxTextHeight: "23px"},
+                    // maxTextHeight, one line: 23 px of text and the input's 24 px of padding, which its border-box height counts.
+                    {name: "subject", kind: enyo.RichText, hint: $L("Event Name"), className: "event-name", onblur: "editSubject", autoLinking: true, allowHtml: true, onkeydown: "ignoreNewLines", inputClassName: "event-name-input", maxTextHeight: "47px"},
                     {name: "location", kind: enyo.Input, hint: $L("Event Location"), className: "event-location", onblur: "editLocation"},
                     {name: "calendarPicker", kind: "calendar.edit.CalendarSelector", onChange: "editCalendar", className: "list1", hideArrow: false}
                 ]},

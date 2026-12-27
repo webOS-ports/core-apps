@@ -83,7 +83,7 @@ enyo.kind({
                     ]}
                 ]}
             ]},
-            {kind: enyo.VFlexBox, components: [
+            {kind: enyo.VFlexBox, className: "detail-view-buttons", components: [
                 {name: "btnEdit", kind: enyo.Button, caption: $L("Edit"), onclick: "editClicked", flex: 1, className: "enyo-button-dark"},
                 {name: "btnDelete", kind: enyo.Button, caption: $L("Delete"), onclick: "deleteClicked", flex: 1, className: "enyo-button-negative"},
                 //{kind: enyo.HFlexBox, components: [

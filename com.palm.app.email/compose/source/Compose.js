@@ -121,13 +121,13 @@ enyo.kind({
                                 ]}
                             ]},
                             {kind: "VFlexBox", name: "toRow", style: "padding: 0 0;", showing: true, className: "enyo-row dotted-bottom", components: [
-                                {name: "toInput", style: "", kind: "AddressingPopup", expandButtonCaption: $L("To:"), onExpandButtonClick: "toClick", onkeydown: "addressKeyDown", tabIndex: 10, /*, hint: $L("Name or email address"), type: "email", defaultData: defaultContactsData*/ },
+                                {name: "toInput", style: "width:100%;", kind: "AddressingPopup", expandButtonCaption: $L("To:"), onExpandButtonClick: "toClick", onkeydown: "addressKeyDown", tabIndex: 10, /*, hint: $L("Name or email address"), type: "email", defaultData: defaultContactsData*/ },
                             ]},
                             {kind: "VFlexBox", name: "ccRow", style: "padding: 0 0;", showing: false, className: "enyo-row dotted-bottom", components: [
-                                {name: "ccInput", kind: "AddressingPopup", expandButtonCaption: $L("CC:"), onkeydown: "addressKeyDown", onfocus: "addressFocused", tabIndex: 20, /*, hint: $L("Name or email address"), type: "email", defaultData: defaultContactsData*/ },
+                                {name: "ccInput", style: "width:100%;", kind: "AddressingPopup", expandButtonCaption: $L("CC:"), onkeydown: "addressKeyDown", onfocus: "addressFocused", tabIndex: 20, /*, hint: $L("Name or email address"), type: "email", defaultData: defaultContactsData*/ },
                             ]},
                             {kind: "VFlexBox", name: "bccRow", style: "padding: 0 0;", showing: false, className: "enyo-row dotted-bottom", components: [
-                                {name: "bccInput", kind: "AddressingPopup", expandButtonCaption: $L("BCC:"), onkeydown: "addressKeyDown", onfocus: "addressFocused", tabIndex: 30, /*, hint: $L("Name or email address"), type: "email", defaultData: defaultContactsData*/ },
+                                {name: "bccInput", style: "width:100%;", kind: "AddressingPopup", expandButtonCaption: $L("BCC:"), onkeydown: "addressKeyDown", onfocus: "addressFocused", tabIndex: 30, /*, hint: $L("Name or email address"), type: "email", defaultData: defaultContactsData*/ },
                             ]},
                             {name: "subjectRow", className: "enyo-row dotted-bottom", components: [
                                 {kind: "HFlexBox", height: "54px", name: "subjectBox", className: "subject-box", style: "padding: 0 14px;", components: [
