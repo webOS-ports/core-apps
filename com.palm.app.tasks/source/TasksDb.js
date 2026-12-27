@@ -463,13 +463,8 @@ Tasks.Db.prototype = {
 		});
 	},
 
-	/**
-	 * Creates or updates a task. task.taskListId selects the list (null for
-	 * Unfiled). callback(err, id)
-	 */
-	saveTask: function (task, callback) {
-		var self = this;
-		var listId = task.taskListId && task.taskListId !== this.unfiledId ? task.taskListId : null;
+	// What is stored of a task.
+	_taskObject: function (task) {
 		var object = {
 			subject: task.subject || "",
 			notes: task.notes || "",
@@ -477,11 +472,58 @@ Tasks.Db.prototype = {
 			completedDate: task.completed ? (task.completedDate || Date.now()) : null,
 			priority: Number(task.priority) || Tasks.PRIORITY_NORMAL,
 			dueDate: task.dueDate === undefined ? null : task.dueDate,
-			taskListId: listId
+			taskListId: task.taskListId && task.taskListId !== this.unfiledId ? task.taskListId : null
 		};
 		if (task.position !== undefined && task.position !== null) {
 			object.position = task.position;
 		}
+		return object;
+	},
+
+	/**
+	 * Creates (no _id) or updates a task. task.taskListId selects the list
+	 * (null for Unfiled). callback(err, id)
+	 *
+	 * A new task gets its _id here, when the put returns. Saving it again
+	 * before that (Enter and blur, or two Enters, in a row) does not put it a
+	 * second time: the later save waits, and is merged once the _id is known
+	 * if the task changed meanwhile.
+	 */
+	saveTask: function (task, callback) {
+		var self = this;
+		if (task._id) {
+			return this._saveTask(task, callback);
+		}
+		if (task._creating) {
+			task._creating.push(callback);
+			return;
+		}
+		var waiting = task._creating = [callback];
+		var stored = JSON.stringify(this._taskObject(task));
+		var finish = function (err, id) {
+			waiting.forEach(function (fn) {
+				if (fn) {
+					fn(err, id);
+				}
+			});
+		};
+		this._saveTask(task, function (err, id) {
+			delete task._creating;
+			if (err) {
+				return finish(err, id);
+			}
+			task._id = id;
+			if (JSON.stringify(self._taskObject(task)) !== stored) {
+				return self._saveTask(task, finish);
+			}
+			finish(err, id);
+		});
+	},
+
+	_saveTask: function (task, callback) {
+		var self = this;
+		var object = this._taskObject(task);
+		var listId = object.taskListId;
 		var operations = [];
 		if (listId) {
 			operations.push({method: "get", params: {ids: [listId]}});
