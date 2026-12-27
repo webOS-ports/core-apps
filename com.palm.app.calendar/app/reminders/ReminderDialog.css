@@ -25,8 +25,10 @@ body {
 	margin-right:12px;
 	margin-left:2px;
 }
-.notification-text-box {
+.notification-text-box {	/* the row's width beside the icon, whatever the popup's is */
 	margin-bottom:9px;
+	-webkit-box-flex:1;
+	width:0;
 }
 .notification-subject {
 	font-size:16px;
@@ -34,7 +36,6 @@ body {
 }
 .notification-subject,
 .notification-body {
-	width:260px;
 	text-overflow: ellipsis;
 	overflow: hidden;
 	white-space:nowrap;
@@ -45,7 +46,6 @@ body {
 	line-height:17px;
 }
 .notification-body-multi {
-	width:260px;
 	height:53px;
 	overflow:hidden;
 }

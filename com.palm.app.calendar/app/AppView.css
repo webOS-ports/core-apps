@@ -18,6 +18,7 @@
 
 .calendar 					{
 	background				: #fff url(header/images/calendar-list-background.png) repeat-x;
+	overflow				: hidden;	/* the page effect under the footer hangs 3 px below the window */
 }
 
 .calendar .debug 			{ /* Used to quickly identify UI components when debugging on device/emulator */
@@ -32,6 +33,12 @@
 	overflow				: hidden;
 	text-overflow			: ellipsis;
 	white-space				: nowrap;
+}
+
+/* The chosen calendar in a selector (the event form, the preferences): without
+   a share of the row its box is 0 px wide, and shows neither swatch nor name. */
+.calendar-selector-item {
+	-webkit-box-flex		: 1;
 }
 
 .calendar .fade-in	{ opacity: 1; }

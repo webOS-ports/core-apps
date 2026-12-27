@@ -22,6 +22,7 @@
 	/*font-family: 'Prelude Medium';*/
 	font-size: 18px;
 	height: 600px;
+	max-height: calc(100vh - 84px);	/* less the dialog's title and frame: Close stays on a window lower than 684 px */
 }
 
 .calendar-detail-view .enyo-header-inner {

@@ -18,6 +18,7 @@
 
 .calendar-repeat-view {
 	height: 450px;
+	max-height: calc(100vh - 84px);	/* less the dialog's title and frame: Cancel and Done stay on a window lower than 534 px */
 }
 
 .repeat-view-subject {

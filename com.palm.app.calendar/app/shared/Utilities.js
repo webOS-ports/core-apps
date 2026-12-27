@@ -929,6 +929,19 @@
 // TODO: Move all RRule manipulation functions below this comment into the Calendar.RRuleManager loadable library.
 //--------------------------------------------------------------------------------------------------------------------
 
+    // A phone: the device has no tablet UI (deviceInfo.tabletUi false), so the
+    // views get the narrow layout of PhoneLayout.css. Without deviceInfo (a
+    // desktop browser) it is not one: the tablet layout.
+    function isPhone() {
+        var info;
+        try {
+            info = window.PalmSystem && JSON.parse(window.PalmSystem.deviceInfo);
+        } catch (e) {
+            info = null;
+        }
+        return !!info && info.tabletUi === false;
+    }
+
     // Publish the Utilities object for public access:
     this.Utilities = {
         addException                : addException,
@@ -959,6 +972,7 @@
         isBasicWeekdaysRepeatRRule  : isBasicWeekdaysRepeatRRule,
         isEventEditable             : isEventEditable,
         isLastDayofMonthRule        : isLastDayofMonthRule,
+        isPhone                     : isPhone,
         isWeekdaysRule              : isWeekdaysRule,
         isStandardAlarmValue        : isStandardAlarmValue,
         makeBasicRRule              : makeBasicRRule,
