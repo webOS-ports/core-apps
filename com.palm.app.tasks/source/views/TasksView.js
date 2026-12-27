@@ -332,14 +332,25 @@ enyo.kind({
 			this.$.filter.setValue("");
 			this.renderRows();
 		}
-		var existing = this.tasks.filter(function (t) {
-			return !t._id;
-		})[0];
-		if (existing) {
-			var row = this.rowFor(existing);
-			return row && row.focusSubject();
+		// One new task at a time: with one still unsaved, go to it instead.
+		var focusUnsaved = function () {
+			var unsaved = self.tasks.filter(function (t) {
+				return !t._id;
+			})[0];
+			var row = unsaved && self.rowFor(unsaved);
+			if (row) {
+				row.focusSubject();
+			}
+			return !!unsaved;
+		};
+		if (focusUnsaved()) {
+			return;
 		}
 		this.saveList(function () {
+			// Another addTask may have added one while the list was saved.
+			if (focusUnsaved()) {
+				return;
+			}
 			var task = {
 				_newId: self.nextNewId++,
 				subject: "",
