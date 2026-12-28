@@ -639,7 +639,15 @@ enyo.kind({
         this.$.to.setContent(this.makeRecipientsSummary());
         this.$.recipientsList.renderContent();
 
-        this.$.attachments.setEmail(email);
+        // The inline images are not listed as attachments while the body is
+        // not there to say which of them it shows (updateHiddenAttachments)
+        var hidden = {};
+        email.getParts().forEach(function (part) {
+            if (part.type === "inline" && part.contentId && part._id) {
+                hidden[part._id] = true;
+            }
+        });
+        this.$.attachments.setEmail(email, hidden);
     },
 
     setBody: function (email, isQuoting) {
@@ -679,6 +687,27 @@ enyo.kind({
             this.resize();
         }
         this.startInlineDownloads();
+        this.updateHiddenAttachments();
+    },
+
+    // An inline image that the body shows is not listed as an attachment as
+    // well: one the body refers to that has its file, or is being fetched
+    // for it. Listed stay those the body does not refer to, those over the
+    // limits (to be fetched with a tap) and, from then on, one whose
+    // download failed. Nothing is hidden later than this: a row does not
+    // go away under the user's finger.
+    updateHiddenAttachments: function () {
+        var hidden = {}, fetching = {};
+        (this._inlineDownloads || []).forEach(function (download) {
+            fetching[download.id] = true;
+        });
+        this.$.body.getReferencedInlineParts().forEach(function (part) {
+            if (part.type === "inline" && part._id && (part.path || fetching[part._id])) {
+                hidden[part._id] = true;
+            }
+        });
+        this._hiddenInline = hidden;
+        this.$.attachments.setHiddenParts(enyo.mixin({}, hidden));
     },
 
     /* Inline images that are not downloaded yet.
@@ -729,6 +758,7 @@ enyo.kind({
         // The files of parts downloaded while the message is on show, by part
         // _id: known from the download before the email's record has them
         this._inlinePaths = {};
+        this._hiddenInline = null;
         this._inlineEmail = null;
         this.$.attachments.setQuietParts(null);
     },
@@ -811,6 +841,11 @@ enyo.kind({
             // Cancelled in the attachments list, or failed: the shared
             // download reports a failure as a cancel, then the error
             download.done = true;
+            // Listed from now on, to be fetched with a tap
+            if (this._hiddenInline && this._hiddenInline[download.id]) {
+                delete this._hiddenInline[download.id];
+                this.$.attachments.setHiddenParts(enyo.mixin({}, this._hiddenInline));
+            }
             this.pumpInlineDownloads();
         }
     },

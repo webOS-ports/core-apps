@@ -56,6 +56,32 @@ function message(id, parts, extra = {}) {
 
 const img = (cid) => "<img src=\"cid:" + cid + "\">";
 
+// A newsletter-shaped body of about `bytes` bytes: tables in a row, inline
+// styles, remote images, links, an inline image every tenth article, and a
+// <style> with a remote url and a media rule.
+function newsletter(bytes) {
+	const head = "<html><head><meta charset=\"utf-8\"><title>News</title><style>" +
+		"body { margin: 0; background: #f4f4f4; } table { border-collapse: collapse; } " +
+		".btn { background: #06c url(https://cdn.example.org/btn.png) no-repeat; color: #fff; } " +
+		"@media (max-width: 600px) { .col { width: 100% !important; display: block; } } " +
+		"a { color: #06c; } .hero td { padding: 20px; }</style></head><body bgcolor=\"#f4f4f4\">";
+	let rows = "", n = 0;
+	while (head.length + rows.length < bytes) {
+		n++;
+		rows += "<table width=\"600\" cellpadding=\"0\" cellspacing=\"0\" class=\"hero\" style=\"margin:0 auto;background-color:#ffffff\"><tr>" +
+			"<td class=\"col\" width=\"300\" style=\"font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#333333;padding:12px 16px\">" +
+			"<a href=\"https://example.org/article/" + n + "?utm_source=news&amp;utm_medium=email\" style=\"text-decoration:none;color:#0066cc\">" +
+			"<img src=\"https://cdn.example.org/img/" + n + ".jpg\" width=\"268\" height=\"150\" alt=\"Article " + n + "\" style=\"display:block;border:0\"></a></td>" +
+			"<td class=\"col\" width=\"300\" style=\"font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#333333;padding:12px 16px\">" +
+			"<h2 style=\"margin:0 0 8px 0;font-size:18px\">Headline number " + n + "</h2>" +
+			"<p style=\"margin:0 0 8px 0\">Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</p>" +
+			"<a class=\"btn\" href=\"https://example.org/read/" + n + "\" style=\"display:inline-block;padding:8px 14px;border-radius:3px\">Read more</a>" +
+			(n % 10 === 0 ? "<img src=\"cid:logo" + n + "@x\" width=\"40\" height=\"40\">" : "") +
+			"</td></tr></table>";
+	}
+	return head + rows + "</body></html>";
+}
+
 describe("Email's inline images", needsRoot, () => {
 	const page = usePage({deviceInfo: {tabletUi: false, keyboardAvailable: false}});
 	const luna = () => page.env.luna;
@@ -187,11 +213,11 @@ describe("Email's inline images", needsRoot, () => {
 
 			assert.match(html, /\.divhtmlview-wrapper \.hero \{ background-image: url\("?file:\/\/\/a\/bg\.png"?\); \}/);
 			assert.match(html, /<table background="file:\/\/\/a\/cell\.png">/);
-			assert.match(html, /<td style="background: #fff url\('file:\/\/\/a\/bg\.png'\) no-repeat">/);
+			assert.match(html, /<td style="background: #fff url\(&quot;file:\/\/\/a\/bg\.png&quot;\) no-repeat">/);
 			assert.match(html, /<td style="background:url\(&quot;file:\/\/\/a\/bg\.png&quot;\)">/);
 			// Not downloaded: left as they are (css and backgrounds show
 			// nothing for a url they cannot load), to be filled in later.
-			assert.match(html, /<td background='cid:later@x' style='background-image:url\(cid:later@x\)'>/);
+			assert.match(html, /<td background="cid:later@x" style="background-image:url\(cid:later@x\)">/);
 			assert.match(html, /\.late \{ background: url\("?cid:later@x"?\)/);
 			assert.deepEqual(plain(view.getPendingInlineParts()).map((p) => p._id), ["p3"]);
 		});
@@ -213,7 +239,7 @@ describe("Email's inline images", needsRoot, () => {
 			const mail = "<img src=\"http://example.org/pixel.gif\" width=\"1\">" + img("one@x") + "<img src=\"HTTPS://example.org/b.png\">";
 
 			view.remoteContentWasBlocked = false;
-			assert.equal(view.sanitizeHtml(mail), "<img  width=\"1\"><img src=\"file:///a/1.png\"><img >");
+			assert.equal(view.sanitizeHtml(mail), "<img width=\"1\"><img src=\"file:///a/1.png\"><img>");
 			assert.equal(view.wasRemoteContentBlocked(), true);
 
 			view.setAllowRemoteContent(true);
@@ -221,6 +247,187 @@ describe("Email's inline images", needsRoot, () => {
 			assert.equal(view.sanitizeHtml(mail),
 				"<img src=\"http://example.org/pixel.gif\" width=\"1\"><img src=\"file:///a/1.png\"><img src=\"HTTPS://example.org/b.png\">");
 			assert.equal(view.wasRemoteContentBlocked(), false);
+		});
+
+		// Everything in a mail that makes the page fetch from the network by
+		// itself. `loads` is what must be in the html once remote content is
+		// allowed; without it, the vector never loads, allowed or not.
+		const EVIL = "evil.example";
+		const REMOTE = [
+			{name: "img src", html: "<img src=\"http://evil.example/a.png\">", loads: /<img src="http:\/\/evil\.example\/a\.png">/},
+			{name: "img src, scheme in capitals and blanks around", html: "<img src=\" HTTPS://evil.example/a.png \">", loads: /HTTPS:\/\/evil\.example\/a\.png/},
+			{name: "img src, scheme written with entities", html: "<img src=\"&#104;ttp&#x3a;//evil.example/a.png\">", loads: /src="http:\/\/evil\.example\/a\.png"/},
+			{name: "img src, a tab and a line end inside the scheme", html: "<img src=\"ht\ttp\n://evil.example/a.png\">", loads: /evil\.example\/a\.png/},
+			{name: "img src, unquoted", html: "<img src=http://evil.example/a.png width=1>", loads: /<img src="http:\/\/evil\.example\/a\.png" width="1">/},
+			{name: "img srcset", html: "<img srcset=\"http://evil.example/a.png 1x, http://evil.example/b.png 2x\">", loads: /srcset="http:\/\/evil\.example\/a\.png 1x, http:\/\/evil\.example\/b\.png 2x"/},
+			{name: "picture source srcset", html: "<picture><source srcset=\"https://evil.example/a.webp\" type=\"image/webp\"><img alt=\"x\"></picture>", loads: /<source srcset="https:\/\/evil\.example\/a\.webp"/},
+			{name: "img lowsrc and dynsrc", html: "<img lowsrc=\"http://evil.example/l.png\" dynsrc=\"http://evil.example/d.avi\">", loads: /lowsrc="http:\/\/evil\.example\/l\.png"/},
+			{name: "image, the old name of img", html: "<image src=\"http://evil.example/a.png\">", loads: /<img src="http:\/\/evil\.example\/a\.png">/},
+			{name: "video src", html: "<video src=\"http://evil.example/v.mp4\"></video>", loads: /<video src="http:\/\/evil\.example\/v\.mp4">/},
+			{name: "video poster", html: "<video poster=\"http://evil.example/p.png\"></video>", loads: /poster="http:\/\/evil\.example\/p\.png"/},
+			{name: "video source", html: "<video><source src=\"http://evil.example/v.webm\"></video>", loads: /<source src="http:\/\/evil\.example\/v\.webm">/},
+			{name: "video track", html: "<video><track src=\"http://evil.example/t.vtt\" default></video>", loads: /<track src="http:\/\/evil\.example\/t\.vtt"/},
+			{name: "audio src", html: "<audio src=\"http://evil.example/a.mp3\" autoplay></audio>", loads: /<audio src="http:\/\/evil\.example\/a\.mp3"/},
+			{name: "audio source", html: "<audio><source src=\"http://evil.example/a.ogg\"></audio>", loads: /<source src="http:\/\/evil\.example\/a\.ogg">/},
+			{name: "input type=image", html: "<input type=\"image\" src=\"http://evil.example/i.png\">", loads: /<input type="image" src="http:\/\/evil\.example\/i\.png">/},
+			{name: "table background", html: "<table background=\"http://evil.example/t.png\"><tr><td>x</td></tr></table>", loads: /<table background="http:\/\/evil\.example\/t\.png">/},
+			{name: "cell background", html: "<table><tr><td background=\"http://evil.example/c.png\">x</td></tr></table>", loads: /<td background="http:\/\/evil\.example\/c\.png">/},
+			{name: "style attribute url()", html: "<div style=\"background:url(http://evil.example/s.png)\">x</div>", loads: /url\(&quot;http:\/\/evil\.example\/s\.png&quot;\)/},
+			{name: "style attribute url(), quoted", html: "<div style=\"background-image: URL( 'http://evil.example/s.png' )\">x</div>", loads: /url\(&quot;http:\/\/evil\.example\/s\.png&quot;\)/},
+			{name: "style attribute url() that is not closed", html: "<div style=\"background:url(http://evil.example/s.png\">x</div>", loads: /url\(&quot;http:\/\/evil\.example\/s\.png&quot;\)/},
+			{name: "style attribute url(\" that is not closed", html: "<div style='background:url(\"http://evil.example/s.png'>x</div>", loads: /url\(&quot;http:\/\/evil\.example\/s\.png&quot;\)/},
+			{name: "style attribute, url written with css escapes", html: "<div style=\"background:u\\72l(http://evil.example/s.png)\">x</div>", loads: /url\(&quot;http:\/\/evil\.example\/s\.png&quot;\)/},
+			{name: "style attribute, address written with css escapes", html: "<div style=\"background:url(\\68ttp\\3a //evil.example/s.png)\">x</div>", loads: /url\(&quot;http:\/\/evil\.example\/s\.png&quot;\)/},
+			{name: "style attribute image-set() strings", html: "<div style=\"background-image:-webkit-image-set('http://evil.example/1.png' 1x, 'http://evil.example/2.png' 2x)\">x</div>", loads: /image-set\(&quot;http:\/\/evil\.example\/1\.png&quot; 1x, &quot;http:\/\/evil\.example\/2\.png&quot; 2x\)/},
+			{name: "list-style-image, cursor and content", html: "<ul style=\"list-style-image:url(http://evil.example/l.png);cursor:url(http://evil.example/c.cur),auto\"><li>x</li></ul>", loads: /evil\.example\/l\.png.*evil\.example\/c\.cur/},
+			{name: "style url()", html: "<style>.x { background: url(http://evil.example/s.png) }</style><p class=\"x\">x</p>", loads: /url\("?http:\/\/evil\.example\/s\.png"?\)/},
+			{name: "style in the body", html: "<p>x</p><style>p { background-image: url('https://evil.example/s.png') }</style>", loads: /url\("?https:\/\/evil\.example\/s\.png"?\)/},
+			{name: "style @media url()", html: "<style>@media (min-width: 1px) { .x { background: url(http://evil.example/m.png) } }</style>", loads: /@media[^{]*\{\s*\.divhtmlview-wrapper \.x \{ background: url\("?http:\/\/evil\.example\/m\.png"?\)/},
+			{name: "protocol-relative img", html: "<img src=\"//evil.example/a.png\">", loads: /<img src="https:\/\/evil\.example\/a\.png">/},
+			{name: "protocol-relative img, with backslashes", html: "<img src=\"\\\\evil.example\\a.png\">", loads: /<img src="https:\/\/evil\.example\\a\.png">/},
+			{name: "protocol-relative css url", html: "<div style=\"background:url(//evil.example/s.png)\">x</div>", loads: /url\(&quot;https:\/\/evil\.example\/s\.png&quot;\)/},
+			{name: "protocol-relative srcset", html: "<img srcset=\"//evil.example/a.png 2x\">", bar: true},
+			// Never, allowed or not
+			{name: "body background", html: "<html><body background=\"http://evil.example/b.png\"><p>x</p></body></html>"},
+			{name: "link stylesheet", html: "<link rel=\"stylesheet\" href=\"http://evil.example/s.css\"><p>x</p>"},
+			{name: "link preload, prefetch, icon", html: "<link rel=\"preload\" as=\"image\" href=\"http://evil.example/p.png\"><link rel=prefetch href=//evil.example/x><link rel=\"icon\" href=\"http://evil.example/i.ico\"><p>x</p>"},
+			{name: "style @import", html: "<style>@import url(http://evil.example/i.css); @import 'http://evil.example/j.css'; p { color: red }</style><p>x</p>"},
+			{name: "style @import written with css escapes", html: "<style>@\\69mport url(http://evil.example/i.css); @\\49 MPORT 'http://evil.example/j.css'; p { color: red }</style><p>x</p>"},
+			{name: "svg image href", html: "<svg width=\"10\" height=\"10\"><image href=\"http://evil.example/a.png\" width=\"10\" height=\"10\"/></svg>"},
+			{name: "svg image xlink:href", html: "<svg xmlns:xlink=\"http://www.w3.org/1999/xlink\"><image xlink:href=\"http://evil.example/a.png\"/></svg>"},
+			{name: "svg use", html: "<svg><use href=\"http://evil.example/sprite.svg#a\"/><use xlink:href=\"//evil.example/sprite.svg#b\"/></svg>"},
+			{name: "svg style and feImage", html: "<svg><style>rect { fill: url(http://evil.example/f.svg#p) }</style><filter><feImage href=\"http://evil.example/a.png\"/></filter></svg>"},
+			{name: "math href", html: "<math><mtext href=\"http://evil.example/\">x</mtext></math>"},
+			{name: "meta refresh", html: "<meta http-equiv=\"refresh\" content=\"0;url=http://evil.example/\"><p>x</p>"},
+			{name: "meta refresh in the body", html: "<p>x</p><META HTTP-EQUIV=refresh CONTENT=\"1; URL=http://evil.example/\">"},
+			{name: "iframe, frame, object, embed, applet", html: "<iframe src=\"http://evil.example/f\"></iframe><object data=\"http://evil.example/o\"></object><embed src=\"http://evil.example/e\"><applet code=\"http://evil.example/a\"></applet>"},
+			{name: "iframe srcdoc", html: "<iframe srcdoc=\"&lt;img src=http://evil.example/a.png&gt;\"></iframe>"},
+			{name: "script src", html: "<script src=\"http://evil.example/s.js\"></script><p>x</p>"},
+			{name: "bgsound", html: "<bgsound src=\"http://evil.example/s.wav\">"},
+			{name: "a ping", html: "<a href=\"https://good.example/\" ping=\"http://evil.example/ping\">x</a>"},
+			{name: "noscript, whose end is read differently with scripts on", html: "<p>x</p><noscript><p title=\"</noscript><img src=http://evil.example/a.png onerror=alert(1)>\"></p></noscript>"},
+			{name: "template content", html: "<p>x</p><template><img src=\"http://evil.example/a.png\"></template>"},
+			{name: "link in the body", html: "<p>x</p><link rel=\"stylesheet\" href=\"http://evil.example/s.css\"><link rel=\"prefetch\" href=\"//evil.example/x\">"},
+			{name: "a css string that reads as the end of the style", html: "<style>p::before { content: \"<\\2f style><img src=http://evil.example/a.png onerror=x>\" }</style>", noElements: "img"},
+			{name: "event handler", html: "<img src=\"data:image/gif;base64,AAAA\" onerror=\"new Image().src='http://evil.example/'\" ONLOAD=\"x()\">"},
+			{name: "form action and button formaction with script", html: "<form action=\"javascript:fetch('http://evil.example/')\"><button formaction=\" JaVaScRiPt:fetch('http://evil.example/')\">x</button></form>"},
+			{name: "a href with script", html: "<a href=\"java\nscript:fetch('http://evil.example/')\">x</a><a href=\"data:text/html,<img src=http://evil.example/>\">y</a>"}
+		];
+
+		for (const allow of [false, true]) {
+			it("lets nothing in a mail fetch from the network " + (allow ? "that is not safe to, once remote content is allowed" : "while remote content is not allowed"), async () => {
+				const view = await sanitizer([], allow);
+				for (const vector of REMOTE) {
+					view.remoteContentWasBlocked = false;
+					const html = view.sanitizeHtml(vector.html);
+					if (allow && vector.loads) {
+						assert.match(html, vector.loads, vector.name);
+						assert.equal(view.wasRemoteContentBlocked(), false, vector.name);
+					} else if (vector.noElements) {
+						// Text that stays text when the page reads the html
+						view.$.wrapper.setContent(html);
+						assert.equal(view.wrapperNode.querySelectorAll(vector.noElements).length, 0, vector.name + ": " + html);
+						assert.equal(view.wrapperNode.querySelectorAll("style").length, 1, vector.name);
+					} else {
+						assert.ok(!html.includes(EVIL), vector.name + ": " + html);
+						// The bar is for what allowing would load
+						assert.equal(view.wasRemoteContentBlocked(), !allow && !!(vector.loads || vector.bar), vector.name + " (bar)");
+					}
+					if (!vector.noElements) {
+						assert.doesNotMatch(html, /<script|<iframe|<link|<meta|<base|<svg|<math|<template|\son\w+=|javascript:/i, vector.name);
+					}
+				}
+			});
+		}
+
+		it("treats the urls of a style sheet as written out by the page", async () => {
+			// jsdom's CSSOM drops an @font-face's src; a browser's keeps it,
+			// with its url as url("..."), and that text is what is filtered.
+			const view = await sanitizer([inlinePart("p1", "one@x", {path: "/a/1.png"})], false);
+			const sheet = "@font-face { font-family: f; src: url(\"http://evil.example/f.woff\") format(\"woff\"), url(\"//evil.example/f.ttf\"); }\n" +
+				".divhtmlview-wrapper p { background: url(\"cid:one@x\"), url(\"data:image/gif;base64,AAAA\"), url(\"x.png\"); }\n";
+			view.remoteContentWasBlocked = false;
+			assert.equal(view.filterCss(sheet),
+				"@font-face { font-family: f; src: url(\"about:invalid\") format(\"woff\"), url(\"about:invalid\"); }\n" +
+				".divhtmlview-wrapper p { background: url(\"file:///a/1.png\"), url(\"data:image/gif;base64,AAAA\"), url(\"about:invalid\"); }\n");
+			assert.equal(view.wasRemoteContentBlocked(), true);
+
+			view.setAllowRemoteContent(true);
+			view.remoteContentWasBlocked = false;
+			assert.equal(view.filterCss(sheet),
+				"@font-face { font-family: f; src: url(\"http://evil.example/f.woff\") format(\"woff\"), url(\"https://evil.example/f.ttf\"); }\n" +
+				".divhtmlview-wrapper p { background: url(\"file:///a/1.png\"), url(\"data:image/gif;base64,AAAA\"), url(\"about:invalid\"); }\n");
+			assert.equal(view.wasRemoteContentBlocked(), false);
+		});
+
+		it("does not let a relative url, or a <base>, reach outside the message", async () => {
+			const view = await sanitizer([], true);
+			const html = view.sanitizeHtml("<html><head><base href=\"http://evil.example/\"></head><body>" +
+				"<img src=\"pixel.gif\"><img src=\"/etc/passwd\"><img src=\"file:///etc/passwd\"><img src=\"../images/list-error.png\">" +
+				"<div style=\"background:url(pixel.gif)\">x</div><table background=\"bg.png\"></table>" +
+				"<a href=\"page.html\">a link stays a link</a><base href=\"http://evil.example/\"><base target=\"_top\"></body></html>");
+			assert.equal(html, "<img><img><img><img><div style=\"background:url(&quot;about:invalid&quot;)\">x</div><table></table>" +
+				"<a href=\"page.html\">a link stays a link</a>");
+		});
+
+		it("takes an @import out before the page parses the style sheet, however it is spelled", async () => {
+			// Parsing it is what fetches it (seen in Chromium), so it must be
+			// gone from what scopeCss is given, not only from what comes out.
+			const view = await sanitizer([], true);
+			const parsed = [];
+			const scopeCss = view.scopeCss;
+			view.scopeCss = function (css) {
+				parsed.push(css);
+				return scopeCss.apply(this, arguments);
+			};
+			view.sanitizeHtml("<style>@import url(http://evil.example/a.css); @IMPORT 'http://evil.example/b.css' screen;\n" +
+				"@\\69mport url(http://evil.example/c.css); @\\49 MPOR\\54  \"http://evil.example/d.css\"; @i\\mport 'http://evil.example/e.css';\n" +
+				".sm\\:x { color: red } @media screen { p { color: blue } }</style>");
+			assert.equal(parsed.length, 1);
+			assert.doesNotMatch(parsed[0], /evil\.example|import/i);
+			assert.match(parsed[0], /\.sm\\:x \{ color: red \} @media screen \{ p \{ color: blue \} \}/, "the rest as it was, escapes and all");
+		});
+
+		it("keeps data: images, links and the message's own anchors, and shows no bar for them", async () => {
+			const view = await sanitizer([inlinePart("p1", "one@x", {path: "/a/1.png"})], false);
+			view.remoteContentWasBlocked = false;
+			const mail = "<p id=\"top\"><a href=\"https://good.example/?a=1&amp;b=2\" target=\"_blank\">web</a> <a href=\"mailto:x@example.org\">mail</a> " +
+				"<a href=\"#top\" name=\"here\">up</a></p>" +
+				"<img src=\"data:image/png;base64,AAAA\" srcset=\"data:image/png;base64,BBBB 2x\">" +
+				"<div style=\"background:url(data:image/gif;base64,R0lGOD);filter:url(#blur)\">x</div>";
+			assert.equal(view.sanitizeHtml(mail + img("one@x")), mail + "<img src=\"file:///a/1.png\">");
+			assert.equal(view.wasRemoteContentBlocked(), false);
+		});
+
+		it("takes out what would run in, or stand in for parts of, the app's page", async () => {
+			const view = await sanitizer([], true);
+			const html = view.sanitizeHtml(
+				"<p onclick=\"x()\" OnMouseOver=\"y()\">text</p><img name=\"getElementById\" src=\"data:image/gif;base64,AAAA\">" +
+				"<form name=\"createElement\"><input name=\"q\"></form><button href=\"https://nolink.example/\">b</button>" +
+				"<svg onload=\"z()\"><script>z()</script><a xlink:href=\"javascript:z()\"><text>x</text></a></svg>" +
+				"<math><mtext><table><mglyph><style><!--</style><img title=\"--&gt;&lt;img src=1 onerror=alert(1)&gt;\">" +
+				"</mglyph></table></mtext></math><script>alert(1)</script><p>after</p>");
+			assert.doesNotMatch(html, /\son\w+\s*=|<script|<svg|<math|javascript:|getElementById|createElement|alert|nolink/i);
+			assert.match(html, /<p>text<\/p>/);
+			assert.match(html, /<form><input name="q"><\/form>/);
+			assert.match(html, /<p>after<\/p>/);
+		});
+
+		it("cleans a 300 KB newsletter completely", async (t) => {
+			const view = await sanitizer([inlinePart("p1", "logo10@x", {path: "/a/logo.png"})], false);
+			const mail = newsletter(300 * 1024);
+			view.remoteContentWasBlocked = false;
+			const start = process.hrtime.bigint();
+			const html = view.sanitizeHtml(mail);
+			t.diagnostic("sanitizeHtml of " + mail.length + " bytes in jsdom: " + (Number(process.hrtime.bigint() - start) / 1e6).toFixed(0) + " ms");
+
+			assert.ok(!html.includes("cdn.example.org"), "no remote image or css url is left");
+			assert.equal(view.wasRemoteContentBlocked(), true);
+			const articles = mail.match(/<h2/g).length;
+			assert.equal(html.match(/<h2/g).length, articles, "all of it is there");
+			assert.equal(html.match(/<a href="https:\/\/example\.org\/article\//g).length, articles, "with its links");
+			assert.match(html, /<img src="file:\/\/\/a\/logo\.png" width="40" height="40">/);
+			assert.match(html, /\.divhtmlview-wrapper \.btn \{/);
 		});
 
 		it("gives the old sanitizer's url mapper the same file", async () => {
@@ -342,17 +549,19 @@ describe("Email's inline images", needsRoot, () => {
 			assert.deepEqual(otherErrors(), []);
 		});
 
-		it("gives the turn of a download cancelled in the attachments list to the next", async () => {
+		it("gives the turn of a download that was cancelled to the next", async () => {
 			const card = await openMailCard();
 			const parts = [1, 2, 3, 4, 5].map((n) => inlinePart("p" + n, "c" + n + "@x"));
 			await show(card, message("m1", parts), parts.map((p) => img(p.contentId)).join(""));
 			assert.deepEqual(requested(), ["p1", "p2", "p3", "p4"]);
 
-			const drawer = card.display.$.attachments;
-			drawer.getItemForPart(drawer.attachments[1]).cancelDownload();
+			// Cancelled where it is shared from (another card showing the mail)
+			const other = card.win.enyo.create({kind: "SharedAttachment", message: {_id: "m1", folderId: INBOX}, part: parts[1]});
+			other.cancel();
 			await page.env.settle();
 			assert.deepEqual(requested(), ["p1", "p2", "p3", "p4", "p5"]);
 			assert.equal(waiting(card.view), 5);
+			other.destroy();
 			assert.deepEqual(otherErrors(), []);
 		});
 
@@ -393,11 +602,14 @@ describe("Email's inline images", needsRoot, () => {
 
 		it("shares the download with the attachments list, which still reports its own errors", async () => {
 			const card = await openMailCard();
-			await show(card, message("m1", [inlinePart("p1", "one@x"), inlinePart("p2", "two@x")]), img("one@x") + img("two@x"));
+			// Pictures the sender attached and also put into the body: listed,
+			// as attachments are, and fetched for the body
+			await show(card, message("m1", [inlinePart("p1", "one@x", {type: "attachment"}), inlinePart("p2", "two@x", {type: "attachment"})]),
+				img("one@x") + img("two@x"));
 			const errors = [];
 			card.win.MailErrorDialog.displayError = (owner, params) => errors.push(params.caption);
 			const drawer = card.display.$.attachments;
-			assert.deepEqual(plain(drawer.attachments).map((p) => p._id), ["p1", "p2"], "the list has the inline parts, as it had");
+			assert.deepEqual(plain(drawer.attachments).map((p) => p._id), ["p1", "p2"]);
 
 			// A tap on the part in the list, while it is being downloaded for the body
 			const item = drawer.getItemForPart(drawer.attachments[0]);
@@ -485,6 +697,7 @@ describe("Email's inline images", needsRoot, () => {
 
 			assert.deepEqual(images(card.view), ["file:///a/big.png"]);
 			assert.equal(reads.length, loads, "the body was not read again");
+			assert.deepEqual(plain(drawer.attachments).map((p) => p._id), ["big"], "its row stays where the user tapped it");
 			assert.deepEqual(otherErrors(), []);
 		});
 
@@ -531,7 +744,7 @@ describe("Email's inline images", needsRoot, () => {
 			// Both mails call their picture image001.png, as Outlook does
 			await show(card, message("m1", [inlinePart("a1", "image001.png")]), "<p>first</p>" + img("image001.png"));
 			assert.deepEqual(requested(), ["a1"]);
-			assert.equal(listeners(card.win, "a1"), 2, "the attachments list and the body");
+			assert.equal(listeners(card.win, "a1"), 1, "the body's");
 
 			await show(card, message("m2", [inlinePart("b1", "image001.png")]), "<p>second</p>" + img("image001.png"));
 			assert.match(card.view.wrapperNode.textContent, /second/);
@@ -606,6 +819,199 @@ describe("Email's inline images", needsRoot, () => {
 			await page.env.settle();
 			assert.equal(remeasured, before, "nothing runs for a view that is gone");
 			assert.equal(view._remeasureTimer, null);
+		});
+	});
+
+	describe("the attachments list", () => {
+		const listed = (drawer) => plain(drawer.attachments).map((p) => p._id);
+		const rows = (drawer) => Object.keys(drawer.$).filter((n) => /^attachmentItem_/.test(n)).length;
+		const PDF = {_id: "pdf", type: "attachment", name: "report.pdf", mimeType: "application/pdf", estimatedSize: 9 * KB, path: "/a/report.pdf"};
+
+		it("does not list the inline images the body shows, or is fetching", async () => {
+			const card = await openMailCard();
+			const drawer = card.display.$.attachments;
+			const msg = message("m1", [
+				inlinePart("shown", "shown@x", {path: "/a/shown.png"}),
+				inlinePart("fetching", "fetching@x"),
+				PDF,
+				inlinePart("unreferenced", "unreferenced@x", {path: "/a/unreferenced.png"}),
+				inlinePart("big", "big@x", {estimatedSize: 5 * MB}),
+				inlinePart("noid", undefined, {name: "photo.jpg"}),
+				inlinePart("attached", "attached@x", {type: "attachment", path: "/a/attached.png"})
+			]);
+			bodies.set(msg.parts[0].path, img("shown@x") + img("fetching@x") + img("big@x") + img("attached@x"));
+			luna().db.seed([msg]);
+			card.pane.setMessage(JSON.parse(JSON.stringify(msg)));
+			// Before the body is there: none of the inline images, so that
+			// no row shows and goes again
+			assert.deepEqual(listed(drawer), ["pdf", "noid", "attached"]);
+
+			await page.env.settle();
+			assert.deepEqual(requested(), ["fetching"]);
+			assert.deepEqual(listed(drawer), ["pdf", "unreferenced", "big", "noid", "attached"],
+				"the attachment, the picture the body does not use, the one over the limit, one without a content id, and a picture that is an attachment as well");
+			assert.equal(rows(drawer), 5, "no row is made for the others");
+			assert.equal(String(drawer.$.count.content), "5");
+			assert.equal(drawer.$.summary.content, "report.pdf, image.png, image.png, photo.jpg, image.png");
+			assert.equal(card.win.enyo.application._uniqueAttachmentCache.shown, undefined, "nothing of the list holds a hidden part");
+
+			await downloaded("fetching", "/a/fetching.png");
+			assert.deepEqual(listed(drawer), ["pdf", "unreferenced", "big", "noid", "attached"]);
+			assert.deepEqual(otherErrors(), []);
+		});
+
+		it("lists every inline part of a mail whose body shows none", async () => {
+			const card = await openMailCard();
+			const drawer = card.display.$.attachments;
+			await show(card, message("m1", [inlinePart("p1", "one@x", {path: "/a/1.png"}), inlinePart("p2", "two@x")]), "<p>No pictures in the text</p>");
+			assert.deepEqual(listed(drawer), ["p1", "p2"]);
+			assert.equal(rows(drawer), 2);
+			assert.deepEqual(requested(), []);
+			assert.deepEqual(otherErrors(), []);
+		});
+
+		it("lists an inline image whose download failed, to be fetched with a tap", async () => {
+			const card = await openMailCard();
+			const drawer = card.display.$.attachments;
+			const errors = [];
+			card.win.MailErrorDialog.displayError = (owner, params) => errors.push(params.caption);
+			await show(card, message("m1", [inlinePart("p1", "one@x"), inlinePart("p2", "two@x"), PDF]), img("one@x") + img("two@x"));
+			assert.deepEqual(listed(drawer), ["pdf"]);
+			assert.equal(drawer.$.count.content, "");
+
+			await answer("p1", {returnValue: false, errorCode: 1234, errorText: "no such part"});
+			assert.deepEqual(listed(drawer), ["p1", "pdf"], "p2 is still being fetched");
+			assert.equal(String(drawer.$.count.content), "2");
+			assert.deepEqual(errors, [], "nobody asked for it");
+
+			// A tap on its row now fetches it, and says so if that fails too
+			drawer.getItemForPart(drawer.attachments[0]).download();
+			await page.env.settle();
+			assert.deepEqual(requested(), ["p1", "p2", "p1"]);
+			await answer("p1", {returnValue: false, errorCode: 1234, errorText: "no such part"});
+			assert.deepEqual(errors, ["Unable to Download Attachment"]);
+
+			drawer.getItemForPart(drawer.attachments[0]).download();
+			await page.env.settle();
+			await downloaded("p1", "/a/1.png");
+			assert.equal(images(card.view)[0], "file:///a/1.png");
+			assert.deepEqual(listed(drawer), ["p1", "pdf"]);
+			assert.deepEqual(otherErrors(), []);
+		});
+
+		it("saves what is listed with Save All, not the pictures in the body", async () => {
+			const card = await openMailCard();
+			const drawer = card.display.$.attachments;
+			await show(card, message("m1", [
+				inlinePart("shown", "shown@x", {path: "/var/file-cache/shown.png"}),
+				PDF,
+				inlinePart("unreferenced", "unreferenced@x", {name: "extra.png", path: "/var/file-cache/extra.png"})
+			]), img("shown@x"));
+			assert.deepEqual(listed(drawer), ["pdf", "unreferenced"]);
+
+			drawer.doSaveAll();
+			await page.env.settle();
+			assert.deepEqual(plain(luna().callsTo("palm://com.palm.filecache/CopyCacheObject").map((c) => c.payload)),
+				[{pathName: "/a/report.pdf", fileName: "report.pdf"}, {pathName: "/var/file-cache/extra.png", fileName: "extra.png"}]);
+			assert.deepEqual(otherErrors(), []);
+		});
+	});
+
+	describe("an image attachment's row and preview", () => {
+		const photo = (id, extra = {}) => Object.assign({_id: id, type: "attachment", name: "Photo 1.JPG", mimeType: "application/octet-stream",
+			estimatedSize: 300 * KB, path: ""}, extra);
+		const row = (item) => ({
+			icon: item.$.itemIcon.getClassName(),
+			thumbnail: item.$.itemThumbnail.getShowing() ? item.$.itemThumbnail.getSrc() : null
+		});
+
+		it("shows the downloaded picture itself as the row's icon", async () => {
+			const card = await openMailCard();
+			const drawer = card.display.$.attachments;
+			await show(card, message("m1", [
+				photo("there", {path: "/var/lib/mojomail-eas/att/Photo 1 (2).JPG"}),
+				photo("notyet"),
+				photo("huge", {path: "/a/huge.jpg", estimatedSize: 4 * MB + 1}),
+				photo("typed", {name: "scan", mimeType: "image/webp", path: "/a/scan"}),
+				photo("tiff", {name: "fax.tiff", mimeType: "image/tiff", path: "/a/fax.tiff"}),
+				{_id: "pdf", type: "attachment", name: "report.pdf", mimeType: "application/pdf", path: "/a/report.pdf"}
+			]), "<p>See attached</p>");
+			const item = (id) => drawer.getItemForPart(drawer.attachments.find((p) => p._id === id));
+
+			assert.deepEqual(row(item("there")), {icon: "attachment-icon attachment-thumbnail", thumbnail: "file:///var/lib/mojomail-eas/att/Photo%201%20%282%29.JPG"});
+			assert.deepEqual(row(item("notyet")), {icon: "attachment-icon image", thumbnail: null}, "an image by its name, whatever EAS calls it");
+			assert.deepEqual(row(item("huge")), {icon: "attachment-icon image", thumbnail: null}, "not decoded for an icon");
+			assert.deepEqual(row(item("typed")), {icon: "attachment-icon attachment-thumbnail", thumbnail: "file:///a/scan"});
+			assert.deepEqual(row(item("tiff")), {icon: "attachment-icon image", thumbnail: null}, "not a type the page can draw");
+			assert.deepEqual(row(item("pdf")), {icon: "attachment-icon pdf", thumbnail: null});
+
+			item("notyet").$.sharedAttachment.download();
+			await page.env.settle();
+			await downloaded("notyet", "/a/photo.jpg");
+			assert.deepEqual(row(item("notyet")), {icon: "attachment-icon attachment-thumbnail", thumbnail: "file:///a/photo.jpg"});
+			assert.doesNotMatch(drawer.hasNode().innerHTML, /extractfs/);
+			assert.deepEqual(otherErrors(), []);
+		});
+
+		it("previews every image type the page can draw from its file, and hands the others to their app", async () => {
+			const card = await openMailCard();
+			const drawer = card.display.$.attachments;
+			await show(card, message("m1", []), "<p>See attached</p>");
+			// The pop-up and its ImageView need a layout jsdom does not do:
+			// what the view is given, and that the pop-up is opened, is seen here
+			const shown = [];
+			let given;
+			drawer.$.preview.validateComponents();
+			drawer.$.imageView.setCenterSrc = (src) => {
+				given = src;
+			};
+			drawer.$.preview.openAtCenter = () => shown.push(given);
+			luna().on("palm://com.palm.applicationManager/getResourceInfo", (p) =>
+				({returnValue: true, uri: p.uri, appIdByExtension: "org.example.viewer", mimeByExtension: p.mime}));
+			const opened = () => plain(luna().callsTo("palm://com.palm.applicationManager/getResourceInfo").map((c) => c.payload.mime));
+
+			for (const [name, type] of [["a b.png", "application/octet-stream"], ["a.jpg", undefined], ["a.jpeg", "image/jpeg"], ["a.gif", "image/gif"],
+				["a.webp", "application/octet-stream"], ["a.bmp", "application/octet-stream"], ["a.svg", "application/octet-stream"]]) {
+				drawer.showAttachment({_id: name, type: "attachment", name, mimeType: type, path: "/var/file-cache/att/" + name});
+			}
+			assert.deepEqual(shown, ["file:///var/file-cache/att/a%20b.png", "file:///var/file-cache/att/a.jpg", "file:///var/file-cache/att/a.jpeg",
+				"file:///var/file-cache/att/a.gif", "file:///var/file-cache/att/a.webp", "file:///var/file-cache/att/a.bmp", "file:///var/file-cache/att/a.svg"]);
+			assert.deepEqual(opened(), [], "none of them went to another app");
+
+			// Copy To Photos: for what the file cache holds, and not for a gif
+			drawer.showAttachment({_id: "g", type: "attachment", name: "a.gif", path: "/var/file-cache/att/a.gif"});
+			assert.equal(drawer.$.copyButton.getShowing(), false);
+			drawer.showAttachment({_id: "p", type: "attachment", name: "a.png", path: "/var/lib/mojomail-eas/att/a.png"});
+			assert.deepEqual([drawer.$.copyButton.getShowing(), drawer.$.copyButton.getDisabled()], [true, true]);
+			drawer.showAttachment({_id: "p", type: "attachment", name: "a.png", path: "/var/file-cache/att/a.png"});
+			assert.deepEqual([drawer.$.copyButton.getShowing(), drawer.$.copyButton.getDisabled()], [true, false]);
+
+			shown.length = 0;
+			drawer.showAttachment({_id: "t", type: "attachment", name: "fax.tiff", mimeType: "image/tiff", path: "/a/fax.tiff"});
+			drawer.showAttachment({_id: "d", type: "attachment", name: "report.pdf", mimeType: "application/octet-stream", path: "/a/report.pdf"});
+			await page.env.settle();
+			assert.deepEqual(shown, []);
+			assert.deepEqual(opened(), ["image/tiff", "application/pdf"]);
+			assert.deepEqual(otherErrors(), []);
+		});
+
+		it("tells an image the page can show by its type, its file or its name", async () => {
+			const card = await openMailCard();
+			const util = card.win.EmailApp.Util;
+			const type = (part) => util.viewableImageType(part);
+			assert.equal(type({mimeType: "image/png"}), "image/png");
+			assert.equal(type({mimeType: "IMAGE/JPEG", name: "x"}), "image/jpeg");
+			assert.equal(type({mimeType: "application/octet-stream", name: "image.png", path: ""}), "image/png");
+			assert.equal(type({mimeType: "application/octet-stream", name: "noextension", path: "/a/att_1.GIF"}), "image/gif");
+			assert.equal(type({name: "drawing.svg"}), "image/svg+xml");
+			assert.equal(type({name: "new.webp"}), "image/webp");
+			assert.equal(type({mimeType: "image/tiff", name: "fax.tiff"}), undefined);
+			assert.equal(type({mimeType: "application/pdf", name: "looks-like.png"}), undefined, "a type that says something is believed");
+			assert.equal(type({mimeType: "application/octet-stream", name: "report.pdf"}), undefined);
+
+			assert.equal(util.fileUrl("/a/b c/d#1?'(x)\".png"), "file:///a/b%20c/d%231%3F%27%28x%29%22.png");
+			assert.equal(util.fileUrl("file:///a/b.png"), "file:///a/b.png");
+			assert.equal(util.fileUrl(""), "");
 		});
 	});
 

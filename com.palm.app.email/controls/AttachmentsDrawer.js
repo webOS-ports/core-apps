@@ -227,7 +227,9 @@ enyo.kind({
         var name = part.name;
         var mimeType = part.mimeType;
 
-        mimeType = EmailApp.Util.finagleMimeType(path, mimeType) || "application/octet-stream";
+        // An image the page can show itself, whatever the part's type says
+        var imageType = EmailApp.Util.viewableImageType(part);
+        mimeType = imageType || EmailApp.Util.finagleMimeType(path, mimeType) || "application/octet-stream";
 
         if (mimeType.indexOf("audio") === 0) {
             if (targetRow && !targetRow.isAudioControl()) {
@@ -235,19 +237,11 @@ enyo.kind({
                 targetRow.render();
             }
             // Do nothing because the AudioTag widget handles taps for audio files?
-        } else if (mimeType.indexOf("image") === 0) {
-            // FIXME: Hack to get images displaying. We will be using a full featured
-            // image viewer later. Remove this whole block when that happens.
-            var newPath;
-
-            // Extractfs and photos app don't support gif
-            var isSupported = (mimeType.toLowerCase() !== "image/gif")
-
-            if (isSupported) {
-                newPath = "file:///var/luna/data/extractfs/" + path + ":0:0:600:600:3";
-            } else {
-                newPath = path;
-            }
+        } else if (imageType) {
+            // Shown from the file itself. (This was a 600x600 rendering from
+            // extractfs, which LuneOS does not have.) Photos takes no gif.
+            var isSupported = (imageType !== "image/gif");
+            var newPath = EmailApp.Util.fileUrl(path);
 
             this.$.preview.validateComponents();
             this.$.imageView.setCenterSrc(newPath);
@@ -379,12 +373,17 @@ enyo.kind({
         }
     },
 
-    setEmail: function (email) {
+    // hiddenParts, if given: see setHiddenParts
+    setEmail: function (email, hiddenParts) {
         this.email = email;
         this.message = email && email.data;
+        if (hiddenParts) {
+            this.hiddenParts = hiddenParts;
+        }
 
         if (!email) {
             this.attachments = [];
+            this.allAttachments = [];
             this.$.list.destroyControls();
             return;
         }
@@ -496,8 +495,34 @@ enyo.kind({
             })();
         }
 
-        this.attachments = attachments;
+        this.allAttachments = attachments;
+        this.attachments = this._listedAttachments();
         this._attachmentsListChanged();
+    },
+
+    // The parts (by _id) that are not listed: the inline images the message
+    // shows in its body (MessageDisplay). They get no row, are not counted,
+    // and "Save All" leaves them out, as other mail programs do.
+    setHiddenParts: function (partIds) {
+        this.hiddenParts = partIds || {};
+        if (!this.email) {
+            return;
+        }
+        var listed = this._listedAttachments();
+        var same = listed.length === this.attachments.length && listed.every(function (part, i) {
+            return part === this.attachments[i];
+        }, this);
+        if (!same) {
+            this.attachments = listed;
+            this._attachmentsListChanged();
+        }
+    },
+
+    _listedAttachments: function () {
+        var hidden = this.hiddenParts || {};
+        return (this.allAttachments || []).filter(function (part) {
+            return !(part._id && hidden[part._id] === true);
+        });
     },
 
     _attachmentsListChanged: function () {
@@ -822,17 +847,15 @@ enyo.kind({
             );
         }
 
-        var mimeType = EmailApp.Util.finagleMimeType(part.path || part.name, part.mimeType);
+        var imageType = EmailApp.Util.viewableImageType(part);
+        var mimeType = imageType || EmailApp.Util.finagleMimeType(part.path || part.name, part.mimeType);
         var iconClass = EmailApp.Facades.Attachment.getIconFromMimeType(mimeType);
 
-        if (window.PalmSystem && part.path && (extension === '.jpg' || extension === '.png' || extension === '.jpeg')) {
-            this.$.itemIcon.setClassName("attachment-icon");
-
-            // FIXME validate path
-            var thumbnailUrl = "file:///var/luna/data/extractfs/" + encodeURI(part.path) + ":0:0:41:41:4)";
+        if (part.path && imageType && !(part.estimatedSize > this.THUMBNAIL_MAX_BYTES)) {
+            // The downloaded picture itself, sized by css. (This was a 41x41
+            // rendering from extractfs, which LuneOS does not have.)
             this.$.itemIcon.setClassName("attachment-icon attachment-thumbnail");
-            //this.$.itemIcon.applyStyle("background", "url(" + thumbnailUrl ")");
-            this.$.itemThumbnail.setSrc(thumbnailUrl);
+            this.$.itemThumbnail.setSrc(EmailApp.Util.fileUrl(part.path));
             this.$.itemThumbnail.show();
         } else {
             this.$.itemIcon.setClassName("attachment-icon " + iconClass);
@@ -842,6 +865,11 @@ enyo.kind({
             this.doInlineDownloaded(part);
         }
     },
+
+    // The page decodes the whole picture to draw its thumbnail; there is no
+    // cheaper way without extractfs. Past this size the row keeps the image
+    // icon instead.
+    THUMBNAIL_MAX_BYTES: 4 * 1024 * 1024,
 
     _sizeDisplayExtensions: [' bytes', 'k', 'mb', 'gb', 'tb'],
     calcSizeDisplay: function (bytes) {
