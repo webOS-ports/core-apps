@@ -92,7 +92,10 @@ enyo.kind({
         if (bodyPart && bodyPart.path && bodyPart.path !== this.lastBodyPath) {
             this.lastBodyPath = bodyPart.path;
             this.loadMessage(); // reload the message
-            // TODO: make this work for inline parts as well
+        } else {
+            // An inline part may have been downloaded: its image goes into
+            // the body as it is
+            this.refreshInlineImages();
         }
         this.owner.updateMenu(this);
     },
@@ -300,6 +303,10 @@ enyo.kind({
     /** DOING STUFF ****************************/
     cancel: function () {
         this.$.bodyPin.cancel();
+        // The message is closed or replaced: its pending inline images are
+        // not for whatever is shown next
+        this.resetInlineImages();
+        this.$.body.setInlineParts([]);
     },
     _editDraftEmail: function () {
         if (!this.firstLoad) {

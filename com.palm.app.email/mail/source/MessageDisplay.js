@@ -107,7 +107,7 @@ enyo.kind({
                     {name: "subjectLabel", className: "mail-body-subject-label", content: $L("Subject:")},
                     {name: "subject", flex: 1, width: 0, allowHtml: true, onPrevious: "doPrevious", style: 'line-height:22px', onNext: "doNext"}
                 ]},
-                {name: "attachments", style: "", kind: "AttachmentsDrawer", collapsible: true, onInlineDownloaded: "_loadMessage", onOpenAnimationComplete: "resize"},
+                {name: "attachments", style: "", kind: "AttachmentsDrawer", collapsible: true, onInlineDownloaded: "inlinePartDownloaded", onOpenAnimationComplete: "resize"},
 
                 /* TODO meetingInfo needs to be styled appropriately:
                  /		 -- 2 lines for 2-3 panes, 1 line for 1 pane
@@ -594,7 +594,10 @@ enyo.kind({
         var emailData = email.data;
         //this.$.from.setContent(emailData.from.name || emailData.from.addr);
 
-        // New message: block remote content again and hide the Load Images bar.
+        // New message: nothing of the last one's inline images, block remote
+        // content again and hide the Load Images bar.
+        this.resetInlineImages();
+        this.$.body.setInlineParts([]);
         this._remoteContentAllowed = false;
         if (this.$.body.setAllowRemoteContent) {
             this.$.body.setAllowRemoteContent(false);
@@ -652,18 +655,11 @@ enyo.kind({
         }*/
         var body = email.getBodyPart();
 
-        // Build a mapping of "cid:<contentId>" -> local attachment path so the
-        // HtmlView can rewrite inline <img src="cid:..."> to the file on disk.
-        var cidMap = {};
-        var parts = email.getParts();
-        if (parts) {
-            parts.forEach(function (p) {
-                if (p.contentId && (p.type === 'attachment' || p.type === 'inline')) {
-                    cidMap["cid:" + p.contentId] = p.path || "";
-                }
-            });
-        }
-        this.$.body.setCidMap(cidMap);
+        // The parts, for the HtmlView to turn the body's cid: references into
+        // their files. Downloads for the body shown before are let go.
+        this.resetInlineImages();
+        this._inlineEmail = email;
+        this.$.body.setInlineParts(email.getParts());
 
         // Remember what we last rendered so the "Load Images" affordance can
         // re-render the same message with remote content allowed.
@@ -682,6 +678,188 @@ enyo.kind({
             this.$.remoteImagesBar.setShowing(!!blocked && !this._remoteContentAllowed);
             this.resize();
         }
+        this.startInlineDownloads();
+    },
+
+    /* Inline images that are not downloaded yet.
+     *
+     * A message's inline parts are downloaded one by one, as attachments are,
+     * and nothing asked for them: only a tap on one in the attachments list
+     * did. The parts the body on show refers to are now fetched when it is
+     * shown, within these limits. What is over them stays a placeholder, and
+     * can still be fetched from the attachments list.
+     *
+     * A pasted screenshot is often over 1 MB, so the limit for one part is
+     * above that; newsletters and long threads carry a hundred and more
+     * small parts, each a request of its own to the server, so their number
+     * and total size are capped too, and only a few are asked for at a time:
+     * the rest are not started if the message is left first.
+     */
+    INLINE_AUTO_MAX_PART_BYTES: 2 * 1024 * 1024,
+    INLINE_AUTO_MAX_TOTAL_BYTES: 8 * 1024 * 1024,
+    INLINE_AUTO_MAX_PARTS: 40,
+    INLINE_AUTO_CONCURRENT: 4,
+
+    // Which of the parts (in the body's order) to fetch without being asked
+    selectInlineDownloads: function (parts) {
+        var selected = [], total = 0;
+        for (var i = 0; i < parts.length && selected.length < this.INLINE_AUTO_MAX_PARTS; i++) {
+            var part = parts[i];
+            var size = Number(part.estimatedSize) || 0;
+            if (!part._id || size > this.INLINE_AUTO_MAX_PART_BYTES || total + size > this.INLINE_AUTO_MAX_TOTAL_BYTES) {
+                continue;
+            }
+            total += size;
+            selected.push(part);
+        }
+        return selected;
+    },
+
+    // Lets go of the downloads started for the message shown so far. They
+    // carry on in the mail service (the attachments list may be showing
+    // them), but nothing of them reaches this view any more.
+    resetInlineImages: function () {
+        (this._inlineDownloads || []).forEach(function (download) {
+            if (download.shared) {
+                download.shared.destroy();
+                download.shared = null;
+            }
+        });
+        this._inlineDownloads = [];
+        // The files of parts downloaded while the message is on show, by part
+        // _id: known from the download before the email's record has them
+        this._inlinePaths = {};
+        this._inlineEmail = null;
+        this.$.attachments.setQuietParts(null);
+    },
+
+    startInlineDownloads: function () {
+        var email = this._inlineEmail;
+        if (!email || (this._inlineDownloads && this._inlineDownloads.length)) {
+            return;
+        }
+        var quiet = {};
+        this._inlineDownloads = this.selectInlineDownloads(this.$.body.getPendingInlineParts()).map(function (part) {
+            quiet[part._id] = true;
+            return {id: part._id, part: part, shared: null, done: false};
+        });
+        // A download that fails here was not asked for by the user: the
+        // attachments list, which hears of it too, does not put up its error
+        this.$.attachments.setQuietParts(quiet);
+        this.pumpInlineDownloads();
+    },
+
+    pumpInlineDownloads: function () {
+        var downloads = this._inlineDownloads || [], email = this._inlineEmail, fetched = false;
+        var active = downloads.filter(function (d) {
+            return d.shared && !d.done;
+        }).length;
+
+        for (var i = 0; email && i < downloads.length && active < this.INLINE_AUTO_CONCURRENT; i++) {
+            var download = downloads[i];
+            if (download.shared || download.done) {
+                continue;
+            }
+            // The same shared download the attachments list uses: one request
+            // for a part, whoever asks, and the list shows its progress
+            download.shared = this.createComponent({
+                kind: "SharedAttachment",
+                message: email.data,
+                part: download.part,
+                onChange: "inlineDownloadChanged",
+                onError: "inlineDownloadFailed"
+            });
+            if (download.shared.getPath()) {
+                // Already fetched, the email just does not say so yet
+                download.done = true;
+                this._inlinePaths[download.id] = download.shared.getPath();
+                fetched = true;
+                continue;
+            }
+            active++;
+            // download() reports a cancel and a start before it returns
+            download.starting = true;
+            download.shared.download();
+            download.starting = false;
+        }
+        if (fetched) {
+            this.refreshInlineImages();
+        }
+    },
+
+    _inlineDownloadFor: function (shared) {
+        var downloads = this._inlineDownloads || [];
+        for (var i = 0; i < downloads.length; i++) {
+            if (downloads[i].shared === shared) {
+                return downloads[i];
+            }
+        }
+        return undefined;
+    },
+
+    inlineDownloadChanged: function (shared, progress, path) {
+        var download = this._inlineDownloadFor(shared);
+        // Not one of the message on show, or the echo of our own start
+        if (!download || download.starting || download.done) {
+            return;
+        }
+        if (path) {
+            download.done = true;
+            this._inlinePaths[download.id] = path;
+            this.refreshInlineImages();
+        } else if (!progress) {
+            // Cancelled in the attachments list, or failed: the shared
+            // download reports a failure as a cancel, then the error
+            download.done = true;
+            this.pumpInlineDownloads();
+        }
+    },
+
+    // Nobody asked for this download, so nothing is put up; its image stays
+    // a placeholder and its turn has gone to the next (inlineDownloadChanged)
+    inlineDownloadFailed: function (shared, error) {
+        this.log("inline part not downloaded: " + (error && error.errorText));
+    },
+
+    // The attachments list downloaded an inline part (a tap on it there)
+    inlinePartDownloaded: function (inSender, part) {
+        if (part && part._id && part.path && this._inlineEmail && this._inlinePaths) {
+            this._inlinePaths[part._id] = part.path;
+        }
+        this.refreshInlineImages();
+    },
+
+    // A part of the message on show may have got its file: from a download
+    // started here, from one in the attachments list, or with the email's
+    // record. Its images are put into the body as it is, with no reload.
+    // Nothing is destroyed here: this runs inside the shared download's
+    // round of its listeners.
+    refreshInlineImages: function () {
+        var email = this._inlineEmail;
+        if (!email || !email.data) {
+            return;
+        }
+        var parts = email.getParts(), paths = this._inlinePaths || {}, downloads = this._inlineDownloads || [];
+        // As the attachments list does: the part knows its file as soon as
+        // the download said it, before the email's record does
+        parts.forEach(function (part) {
+            if (!part.path && part._id && paths[part._id]) {
+                part.path = paths[part._id];
+            }
+        });
+        this.$.body.updateInlineParts(parts);
+
+        // Parts that got their file some other way need no download any more
+        var pending = {};
+        this.$.body.getPendingInlineParts().forEach(function (part) {
+            pending[part._id] = true;
+        });
+        downloads.forEach(function (download) {
+            if (!pending[download.id]) {
+                download.done = true;
+            }
+        });
+        this.pumpInlineDownloads();
     },
 
     // "Load Images" tapped: allow remote content and re-render the message.
@@ -697,24 +875,19 @@ enyo.kind({
     },
     _buildMessageHTML: function (path, mimeType, replyOrForward) {
 
-        var cidMap = {};
-        var parts;
-
         // Since this call is deferred, the message might actually be cleared by now.
         if (!this.email) {
             return "<html><head></head><body></body></html>";
         }
 
-        // Build a mapping of contentIds -> attachment paths.
-        // This is used to fix up embedded img elements to refer to the actual image files on disk.
-        parts = this.email.getParts();
-        if (parts) {
-            parts.forEach(function (p) {
-                if (p.contentId && (p.type === 'attachment' || p.type === 'inline')) {
-                    cidMap["cid:" + p.contentId] = p.path || "";
-                }
-            });
-        }
+        // For the x-palm-email plugin of the WebView this was written for,
+        // which is gone; the body's cid: references are mapped by the
+        // HtmlView now (setBody). The plugin's map, should this be used again:
+        var cidMap = {};
+        var inlineMap = this.$.body.cidMap || {};
+        Object.keys(inlineMap).forEach(function (key) {
+            cidMap["cid:" + key] = inlineMap[key];
+        });
 
         // Build to and cc list
         var moreTo = 0, moreCc = 0;

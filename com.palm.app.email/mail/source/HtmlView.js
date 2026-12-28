@@ -28,6 +28,9 @@ enyo.kind({
     },
 
     published: {
+        // Content id -> local file path of the message's inline parts ("" for
+        // a part that is not downloaded yet), keyed as cidKeys() gives them.
+        // Filled by setInlineParts().
         cidMap: {},
         // Remote (http/https) images are blocked by default for privacy
         // (tracking pixels); the message display offers a "Load Images"
@@ -202,6 +205,8 @@ enyo.kind({
     		
         // This will get set to true if checkAllowExternalResource blocks a url
         this.remoteContentWasBlocked = false;
+        // The content ids this body refers to, in the order they come up
+        this.cidRefs = [];
 
         var isHtml = (contentType.toLowerCase() == "text/html");
 
@@ -234,7 +239,7 @@ enyo.kind({
     mapUrl: function (url, tagName, attribName) {
         if (this.CID_REGEX.test(url)) {
             // replace cid: reference with local file path
-            return this.cidMap[url.substr(4)] || "";
+            return this.cidPath(url) || "";
         }
 
         if (tagName === "a" && attribName === "href") {
@@ -296,6 +301,10 @@ enyo.kind({
         // Fix up <img> sources: rewrite inline cid: references to the local
         // file path and block remote images unless allowed.
         html = this.rewriteImageSources(html);
+        // The other places a mail puts an inline image: background="cid:..."
+        // and url(cid:...) in a style attribute or a <style>.
+        html = this.rewriteCidBackgrounds(html);
+        html = this.rewriteCidCssUrls(html);
         return html;
     },
 
@@ -383,9 +392,115 @@ enyo.kind({
         }).join(", ");
     },
 
+    /* Inline images.
+     *
+     * A mail refers to its inline parts as "cid:<content id>", and the part
+     * has the id in contentId. The two are not always written alike: servers
+     * wrap the part's id in <...>, and the reference in the html can be
+     * URL-encoded or in another case. cidKeys() gives the forms to compare.
+     */
+
+    // 1x1 transparent GIF: what an <img> shows until its part is downloaded,
+    // in place of the broken-image mark a cid: url gives.
+    CID_PLACEHOLDER: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    // The attribute an <img> keeps its content id in while it waits
+    CID_PENDING_ATTR: "data-inline-cid",
+    CID_CSS_URL_REGEX: /url\(\s*("|'|&quot;|&#0*39;|&apos;)?\s*cid:([^"'()\s]*?)\s*\1\s*\)/gi,
+
+    // The forms of a content id to match on, most exact first: as written
+    // (without "cid:", <...> and case), and URL-decoded if that differs.
+    cidKeys: function (id) {
+        var raw = String(id || "").replace(/&amp;/gi, "&").trim().replace(/^cid:/i, "").trim();
+        raw = raw.replace(/^(<|%3c)/i, "").replace(/(>|%3e)$/i, "").trim();
+        if (!raw) {
+            return [];
+        }
+        var keys = [raw.toLowerCase()];
+        try {
+            var decoded = decodeURIComponent(raw).replace(/^</, "").replace(/>$/, "").trim().toLowerCase();
+            if (decoded && decoded !== keys[0]) {
+                keys.push(decoded);
+            }
+        } catch (e) {
+            // not URL-encoded after all
+        }
+        return keys;
+    },
+
+    // [public] The message's parts, for its cid: references. For a message
+    // about to be loaded: what is on show is another message until loadPage,
+    // and is not filled from these.
+    setInlineParts: function (parts) {
+        this.cidDomCurrent = false;
+        this.indexInlineParts(parts);
+    },
+
+    indexInlineParts: function (parts) {
+        var map = {}, byKey = {}, that = this;
+        (parts || []).forEach(function (part) {
+            if (!part || !part.contentId || (part.type !== "attachment" && part.type !== "inline")) {
+                return;
+            }
+            that.cidKeys(part.contentId).forEach(function (key) {
+                // Of two parts with one id, the downloaded one
+                if (!byKey.hasOwnProperty(key) || (!map[key] && part.path)) {
+                    byKey[key] = part;
+                    map[key] = part.path || "";
+                }
+            });
+        });
+        this.cidParts = byKey;
+        this.cidMap = map;
+    },
+
+    // The key in cidMap of a cid: url (or bare content id), if it has a part
+    cidKeyOf: function (url) {
+        var keys = this.cidKeys(url), map = this.cidMap || {};
+        for (var i = 0; i < keys.length; i++) {
+            if (map.hasOwnProperty(keys[i])) {
+                return keys[i];
+            }
+        }
+        return undefined;
+    },
+
+    // The local path for a cid: url, or "" if its part is not downloaded or
+    // there is no such part
+    cidPath: function (url) {
+        var key = this.cidKeyOf(url);
+        return (key !== undefined && this.cidMap[key]) || "";
+    },
+
+    // The url for a cid: reference: the part's file, or "" if it has none
+    // yet. Notes the reference for getPendingInlineParts().
+    cidUrl: function (url) {
+        var key = this.cidKeyOf(url);
+        if (key === undefined) {
+            return "";
+        }
+        if (this.cidRefs && this.cidRefs.indexOf(key) === -1) {
+            this.cidRefs.push(key);
+        }
+        return this.cidMap[key] ? this._toFileUrl(this.cidMap[key]) : "";
+    },
+
+    // [public] The parts the loaded body refers to that have no file yet, in
+    // the order the body first refers to them.
+    getPendingInlineParts: function () {
+        var pending = [], that = this;
+        (this.cidRefs || []).forEach(function (key) {
+            var part = that.cidParts && that.cidParts[key];
+            if (part && !that.cidMap[key] && pending.indexOf(part) === -1) {
+                pending.push(part);
+            }
+        });
+        return pending;
+    },
+
     // Rewrite the src of every <img> in the (already script-stripped) html.
     //  - "cid:ID" references are mapped to the local file path from cidMap;
-    //    if there's no path, the src is dropped (so layout isn't broken).
+    //    one whose part has no file yet gets a transparent placeholder and
+    //    keeps its id in data-inline-cid, to be filled in by fillInlineImages.
     //  - remote http(s) images are kept only when allowRemoteContent is true;
     //    otherwise the src is dropped and remoteContentWasBlocked is set.
     // The html is injected into the app DOM (not a sandboxed iframe), so this
@@ -395,10 +510,23 @@ enyo.kind({
         var self = this;
 
         return unsafeHtml.replace(/<img\b[^>]*>/gi, function (imgTag) {
+            // What a mail says of this attribute itself does not count
+            imgTag = imgTag.replace(new RegExp("\\s" + self.CID_PENDING_ATTR + "(\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+))?", "gi"), "");
+
             // Operate on the first src="..." / src='...' / src=... in the tag.
             return imgTag.replace(/(\bsrc\s*=\s*)("([^"]*)"|'([^']*)'|([^\s>]+))/i,
                 function (whole, prefix, rawValue, dq, sq, uq) {
                     var url = (dq !== undefined) ? dq : ((sq !== undefined) ? sq : uq);
+
+                    if (self.CID_REGEX.test(url.trim())) {
+                        var fileUrl = self.cidUrl(url);
+                        if (fileUrl) {
+                            return prefix + '"' + fileUrl + '"';
+                        }
+                        return prefix + '"' + self.CID_PLACEHOLDER + '" ' + self.CID_PENDING_ATTR + '="' +
+                            enyo.string.escapeHtml(url.trim().substr(4)).replace(/"/g, "&quot;") + '"';
+                    }
+
                     var mapped = self.mapImageUrl(url);
 
                     if (mapped === null || mapped === "") {
@@ -411,23 +539,11 @@ enyo.kind({
         });
     },
 
-    // Returns the url to use for an <img> src, or null to drop the src.
+    // Returns the url to use for an <img> src that is not a cid: reference,
+    // or null to drop the src.
     mapImageUrl: function (url) {
         if (!url) {
             return null;
-        }
-
-        if (this.CID_REGEX.test(url)) {
-            // Inline attachment: map "cid:ID" -> local file path.
-            var path = (this.cidMap && this.cidMap[url]) || "";
-            if (!path) {
-                // Fall back to a lookup by the bare content id.
-                path = (this.cidMap && this.cidMap[url.substr(4)]) || "";
-            }
-            if (!path) {
-                return null; // not downloaded yet / unknown: no src
-            }
-            return this._toFileUrl(path);
         }
 
         if (this.VALID_RESOURCE_URL_REGEX.test(url)) {
@@ -443,15 +559,40 @@ enyo.kind({
         return url;
     },
 
-    // Turn a bare filesystem path into a file:// url the DOM can load.
+    // background="cid:..." (a table's or a cell's) becomes the part's file. A
+    // part without one yet stays as it is, which shows nothing, and is filled
+    // in by fillInlineImages.
+    rewriteCidBackgrounds: function (html) {
+        var self = this;
+        return html.replace(/(<[a-z][^>]*?\sbackground\s*=\s*)(?:"\s*(cid:[^"]*)"|'\s*(cid:[^']*)'|(cid:[^\s>]+))/gi,
+            function (whole, prefix, dq, sq, uq) {
+                var fileUrl = self.cidUrl(dq || sq || uq);
+                return fileUrl ? prefix + '"' + fileUrl + '"' : whole;
+            });
+    },
+
+    // url(cid:...) in css becomes the part's file, in the quotes it had. As
+    // with backgrounds, one without a file yet stays.
+    rewriteCidCssUrls: function (css) {
+        var self = this;
+        return css.replace(new RegExp(this.CID_CSS_URL_REGEX), function (whole, quote, id) {
+            var fileUrl = self.cidUrl(id);
+            return fileUrl ? "url(" + (quote || "") + fileUrl + (quote || "") + ")" : whole;
+        });
+    },
+
+    // Turn a bare filesystem path into a file:// url the DOM can load, safe
+    // to put in an attribute or in url().
     _toFileUrl: function (path) {
         if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
-            return path; // already has a scheme (file:, http:, data:, ...)
+            return path.replace(/"/g, "%22"); // already has a scheme (file:, http:, data:, ...)
         }
-        if (path.charAt(0) === "/") {
-            return "file://" + path;
-        }
-        return path;
+        var encoded = path.split("/").map(function (segment) {
+            return encodeURIComponent(segment).replace(/['()]/g, function (c) {
+                return "%" + c.charCodeAt(0).toString(16);
+            });
+        }).join("/");
+        return path.charAt(0) === "/" ? "file://" + encoded : encoded;
     },
 
     sanitizeText: function (unsafeText) {
@@ -501,6 +642,116 @@ enyo.kind({
 
         this.clipboxNode = this.$.clipbox.hasNode();
         this.wrapperNode = this.$.wrapper.hasNode();
+
+        // An image that arrives changes the message's size after it was
+        // measured. "load" does not bubble, so it is caught on the way down.
+        this.unwatchImages();
+        if (this.wrapperNode) {
+            this._imageLoaded = this._imageLoaded || enyo.bind(this, "imageLoaded");
+            this.wrapperNode.addEventListener("load", this._imageLoaded, true);
+            this._watchedNode = this.wrapperNode;
+        }
+    },
+
+    destroy: function () {
+        this.unwatchImages();
+        window.clearTimeout(this._remeasureTimer);
+        this._remeasureTimer = null;
+        this.inherited(arguments);
+    },
+
+    unwatchImages: function () {
+        if (this._watchedNode) {
+            this._watchedNode.removeEventListener("load", this._imageLoaded, true);
+            this._watchedNode = null;
+        }
+    },
+
+    imageLoaded: function () {
+        // Once for the images that arrive together
+        if (!this._remeasureTimer) {
+            this._remeasureTimer = window.setTimeout(enyo.bind(this, "remeasure"), this.REMEASURE_DELAY);
+        }
+    },
+
+    REMEASURE_DELAY: 50,
+
+    // The message changed size under the same view: fit it again if it is
+    // still as it was fitted, and keep a zoom the user pinched otherwise.
+    // Nothing is loaded again, and the scroller around the view keeps its
+    // position.
+    remeasure: function () {
+        window.clearTimeout(this._remeasureTimer);
+        this._remeasureTimer = null;
+        if (this.destroyed || !this.viewReady || !this.hasNode() || !this.wrapperNode) {
+            return;
+        }
+        if (this.zoom === this.fittedZoom) {
+            this.fitWidth();
+        } else {
+            this.zoomChanged();
+        }
+    },
+
+    // [public] The message's parts again, after one of them changed (it was
+    // downloaded): its images are put into the message on show. Returns how
+    // many references were filled in.
+    updateInlineParts: function (parts) {
+        this.indexInlineParts(parts);
+        return this.fillInlineImages();
+    },
+
+    // Puts the files that have arrived into the message on show: <img>s
+    // waiting with a placeholder, background="cid:..." and url(cid:...).
+    fillInlineImages: function () {
+        var node = this.wrapperNode, that = this, filled = 0;
+        // Not into another message: the one these parts belong to is not
+        // loaded yet (setInlineParts)
+        if (!node || !this.cidDomCurrent) {
+            return 0;
+        }
+        var each = function (selector, fn) {
+            Array.prototype.forEach.call(node.querySelectorAll(selector), fn);
+        };
+
+        each("img[" + this.CID_PENDING_ATTR + "]", function (img) {
+            var fileUrl = that.cidUrl(img.getAttribute(that.CID_PENDING_ATTR));
+            if (fileUrl) {
+                img.removeAttribute(that.CID_PENDING_ATTR);
+                img.setAttribute("src", fileUrl);
+                filled++;
+            }
+        });
+        each("[background]", function (el) {
+            var value = el.getAttribute("background").trim();
+            var fileUrl = that.CID_REGEX.test(value) && that.cidUrl(value);
+            if (fileUrl) {
+                el.setAttribute("background", fileUrl);
+                filled++;
+            }
+        });
+        each("[style]", function (el) {
+            var style = el.getAttribute("style");
+            var css = /cid:/i.test(style) ? that.rewriteCidCssUrls(style) : style;
+            if (css !== style) {
+                el.setAttribute("style", css);
+                filled++;
+            }
+        });
+        each("style", function (el) {
+            var text = el.textContent;
+            var css = /cid:/i.test(text) ? that.rewriteCidCssUrls(text) : text;
+            if (css !== text) {
+                el.textContent = css;
+                filled++;
+            }
+        });
+
+        if (filled) {
+            // A background has no load event to remeasure on
+            this.imageLoaded();
+        }
+        return filled;
     },
 
     isReady: function () {
@@ -549,6 +800,8 @@ enyo.kind({
         }
 
         this.$.wrapper.setContent(cleanHtml);
+        // What is on show now belongs to the parts given for this message
+        this.cidDomCurrent = true;
 
         this.fitWidth();
 
@@ -573,6 +826,8 @@ enyo.kind({
         this.fittedWidth = viewWidth;
         this.zoom = contentWidth > viewWidth ? viewWidth / contentWidth : 1;
         this.zoomChanged();
+        // The zoom it was fitted at, to tell a pinch from it (remeasure)
+        this.fittedZoom = this.zoom;
     },
 
     // A card that changes width (the phone turned) fits the message to the

@@ -90,8 +90,8 @@ enyo.kind({
         this.attachments = [];
     },
 
-    inlineDownloadComplete: function () {
-        this.doInlineDownloaded();
+    inlineDownloadComplete: function (inSender, part) {
+        this.doInlineDownloaded(part);
     },
 
     destroy: function () {
@@ -149,6 +149,7 @@ enyo.kind({
     },
 
     doSaveAll: function () {
+        this.setQuietParts(null); // asked for now
         var attachments = this.attachments, Attachment = EmailApp.Facades.Attachment, message = this.message;
         attachments.forEach(function (attch) {
             // Try to generate a filename if the file is unnamed
@@ -167,6 +168,9 @@ enyo.kind({
     },
 
     doSaveSingle: function () {
+        if (this.targetPart && this.quietParts) {
+            delete this.quietParts[this.targetPart._id]; // asked for now
+        }
         var Attachment = EmailApp.Facades.Attachment;
         if (this.targetPart.path) {
             var fileName = EmailApp.Facades.Attachment.getAttachmentName(this.targetPart);
@@ -558,7 +562,20 @@ enyo.kind({
         return filenames.join(", ");
     },
 
-    attachmentDownloadError: function (error) {
+    // The parts (by _id) that are being downloaded without the user having
+    // asked: the inline images of the message on show (MessageDisplay). An
+    // error for one of those is not put up, unless the user asked for the
+    // part here as well.
+    setQuietParts: function (partIds) {
+        this.quietParts = partIds || {};
+    },
+
+    attachmentDownloadError: function (error, part) {
+        if (part && this.quietParts && this.quietParts[part._id]) {
+            this.log("inline part " + part._id + " not downloaded: " + (error && error.errorText));
+            return;
+        }
+
         var message = EmailAccount.getErrorString(error.errorCode) || $L("An error occurred while downloading the attachment.");
 
         MailErrorDialog.displayError(this,
@@ -675,25 +692,6 @@ enyo.kind({
         });
         this._progressUpdate(this, this.$.sharedAttachment.getProgress(), this.$.sharedAttachment.getPath());
 
-        // Auto-fetch inline images so they can be rendered in the body. Only
-        // start a download when the part isn't already on disk; the underlying
-        // _UniqueAttachment guards against concurrent duplicate downloads, and
-        // once the path is known this check is skipped, so we don't loop.
-        if (this._isInlineImage(this.part) && !this.$.sharedAttachment.getPath()) {
-            this.$.sharedAttachment.download();
-        }
-
-    },
-
-    // True if the part is an inline attachment that is an image.
-    _isInlineImage: function (part) {
-        if (!part || part.type !== 'inline') {
-            return false;
-        }
-        if (part.mimeType && /^image\//i.test(part.mimeType)) {
-            return true;
-        }
-        return !!(part.name && /\.(jpe?g|png|gif)$/i.test(part.name));
     },
 
     _progressUpdate: function (inSender, progress, path) {
@@ -714,10 +712,12 @@ enyo.kind({
 
         // If it's done downloading, update the path
         if (path) {
+            // Downloaded just now, not a part that had its file all along
+            var arrived = this.part.path !== path;
             this.part.path = path;
 
             // Update icon for images
-            this.updateIconAndLabel(this.part, true);
+            this.updateIconAndLabel(this.part, arrived);
 
             if (this.showAttachmentRequested) {
                 if (enyo.windows.getActiveWindow() === window) {
@@ -730,7 +730,8 @@ enyo.kind({
     },
 
     _downloadError: function (inSender, result) {
-        this.owner.attachmentDownloadError(result);
+        this.owner.attachmentDownloadError(result, this.userRequested ? undefined : this.part);
+        this.userRequested = false;
     },
 
     showAttachment: function () {
@@ -771,6 +772,8 @@ enyo.kind({
     },
 
     download: function () {
+        // Asked for here, whoever else is downloading the part
+        this.userRequested = true;
         if (!this.composeMode) {
             this.showAttachmentRequested = true;
         }
@@ -836,7 +839,7 @@ enyo.kind({
         }
 
         if (isDownloaded && part.type === 'inline') {
-            this.doInlineDownloaded();
+            this.doInlineDownloaded(part);
         }
     },
 
