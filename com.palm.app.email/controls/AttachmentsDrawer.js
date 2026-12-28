@@ -63,8 +63,15 @@ enyo.kind({
                 {name: "list", kind: "Repeater", onSetupRow: "getAttachmentItem"}
             ]}
         ]},
-        {name: "getResourceInfo", kind: "enyo.PalmService", service: enyo.palmServices.application,
-            onSuccess: "openAttachment",
+        // Which app opens a file. Not getResourceInfo: that is for
+        // appmanager.management (installing and removing apps), which Email
+        // does not hold, and the bus refused it: nothing but a picture opened.
+        {name: "handlerForExtension", method: "getHandlerForExtension", kind: "enyo.PalmService", service: enyo.palmServices.application,
+            onSuccess: "handlerFound",
+            onFailure: "handlerForType"
+        },
+        {name: "handlerForMimeType", method: "getHandlerForMimeType", kind: "enyo.PalmService", service: enyo.palmServices.application,
+            onSuccess: "handlerFound",
             onFailure: "cantFindAppError"
         },
         {name: "appOpen", method: "open", kind: "enyo.PalmService", service: enyo.palmServices.application,
@@ -261,16 +268,46 @@ enyo.kind({
             if (path[0] === "/") {
                 path = "file://" + path;
             }
-            // check if this path works
-            var request = this.$.getResourceInfo.call({
-                uri: path,
-                mime: mimeType,
-                fileName: name
-            });
-
-            request.fileName = name;
-            request.mimeType = mimeType;
+            // By the name's extension (the file's, if the name has none),
+            // then by the type
+            var extension = EmailApp.Util.getExtension(name) || EmailApp.Util.getExtension(path.substring(path.lastIndexOf("/") + 1));
+            var asked = {uri: path, fileName: name, mimeType: mimeType};
+            if (extension && /^[a-z0-9]+$/.test(extension)) {
+                enyo.mixin(this.$.handlerForExtension.call({extension: extension}), asked);
+            } else {
+                this.handlerForType(this, null, asked);
+            }
         }
+    },
+
+    handlerForType: function (inSender, response, request) {
+        if (!request.mimeType || request.mimeType === "application/octet-stream") {
+            this.cantFindAppError(inSender, response, request);
+            return;
+        }
+        enyo.mixin(this.$.handlerForMimeType.call({mimeType: request.mimeType}),
+            {uri: request.uri, fileName: request.fileName, mimeType: request.mimeType});
+    },
+
+    handlerFound: function (inSender, response, request) {
+        if (!response || !response.appId) {
+            if (inSender === this.$.handlerForExtension) {
+                this.handlerForType(inSender, response, request);
+            } else {
+                this.cantFindAppError(inSender, response, request);
+            }
+            return;
+        }
+        // The type the file was found to be; the app manager's own answer
+        // only where there is none (it says "pdf" for a pdf)
+        var known = request.mimeType && request.mimeType !== "application/octet-stream";
+        this.openAttachment(inSender, {
+            returnValue: true,
+            uri: request.uri,
+            appIdByExtension: response.appId,
+            mimeByExtension: known ? request.mimeType : (/\//.test(response.mimeType || "") ? response.mimeType : request.mimeType),
+            fileName: request.fileName
+        });
     },
 
     /** different than show. Used to open attachment in a corresponding application */
@@ -280,7 +317,8 @@ enyo.kind({
             var params = {
                 'target': resourceInfo.uri,
                 'mimeType': resourceInfo.mimeByExtension,
-                'fileName': this.targetPart && this.targetPart.name || resourceInfo.fileName
+                // The name asked with: targetPart is whatever was tapped last
+                'fileName': resourceInfo.fileName || this.targetPart && this.targetPart.name
             };
 
             // Try to generate a filename if the file is unnamed

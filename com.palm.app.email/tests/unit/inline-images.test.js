@@ -1083,17 +1083,26 @@ describe("Email's inline images", needsRoot, () => {
 				given = src;
 			};
 			drawer.$.preview.openAtCenter = () => shown.push(given);
-			luna().on("palm://com.palm.applicationManager/getResourceInfo", (p) =>
-				({returnValue: true, uri: p.uri, appIdByExtension: "org.example.viewer", mimeByExtension: p.mime}));
-			const opened = () => plain(luna().callsTo("palm://com.palm.applicationManager/getResourceInfo").map((c) => c.payload.mime));
-
+			// Which app opens a file is asked by its extension, then by its type:
+			// the two questions Email may ask (application.launcher).
+			// getResourceInfo is for appmanager.management only, and is refused.
+			const HANDLERS = {pdf: "org.example.pdf", "image/tiff": "org.example.pictures", xyz: "org.example.xyz", noapp: ""};
+			const TYPES = {pdf: "application/x-pdf-as-the-app-manager-has-it", xyz: "application/x-xyz"};
+			luna().on("palm://com.palm.applicationManager/getHandlerForExtension", (p) =>
+				HANDLERS[p.extension] !== undefined ? {returnValue: true, mimeType: TYPES[p.extension] || p.extension, appId: HANDLERS[p.extension]} : {returnValue: false, errorCode: "No mime type mapped to extension " + p.extension});
+			luna().on("palm://com.palm.applicationManager/getHandlerForMimeType", (p) =>
+				HANDLERS[p.mimeType] ? {returnValue: true, mimeType: p.mimeType, appId: HANDLERS[p.mimeType]} : {returnValue: false, errorCode: "No handler mapped to this mimeType"});
+			luna().on("palm://com.palm.applicationManager/open", () => ({returnValue: true}));
+			const asked = () => luna().callsTo("palm://com.palm.applicationManager/getHandlerForExtension").length +
+				luna().callsTo("palm://com.palm.applicationManager/getHandlerForMimeType").length;
+			const opened = () => plain(luna().callsTo("palm://com.palm.applicationManager/open").map((c) => c.payload));
 			for (const [name, type] of [["a b.png", "application/octet-stream"], ["a.jpg", undefined], ["a.jpeg", "image/jpeg"], ["a.gif", "image/gif"],
 				["a.webp", "application/octet-stream"], ["a.bmp", "application/octet-stream"], ["a.svg", "application/octet-stream"]]) {
 				drawer.showAttachment({_id: name, type: "attachment", name, mimeType: type, path: "/var/file-cache/att/" + name});
 			}
 			assert.deepEqual(shown, ["file:///var/file-cache/att/a%20b.png", "file:///var/file-cache/att/a.jpg", "file:///var/file-cache/att/a.jpeg",
 				"file:///var/file-cache/att/a.gif", "file:///var/file-cache/att/a.webp", "file:///var/file-cache/att/a.bmp", "file:///var/file-cache/att/a.svg"]);
-			assert.deepEqual(opened(), [], "none of them went to another app");
+			assert.equal(asked(), 0, "none of them went to another app");
 
 			// Copy To Photos: for what the file cache holds, and not for a gif
 			drawer.showAttachment({_id: "g", type: "attachment", name: "a.gif", path: "/var/file-cache/att/a.gif"});
@@ -1108,7 +1117,37 @@ describe("Email's inline images", needsRoot, () => {
 			drawer.showAttachment({_id: "d", type: "attachment", name: "report.pdf", mimeType: "application/octet-stream", path: "/a/report.pdf"});
 			await page.env.settle();
 			assert.deepEqual(shown, []);
-			assert.deepEqual(opened(), ["image/tiff", "application/pdf"]);
+			// The tiff after the pdf: its extension is not known, its type is
+			assert.deepEqual(opened(), [
+				{id: "org.example.pdf", params: {target: "file:///a/report.pdf", mimeType: "application/pdf", fileName: "report.pdf"}},
+				{id: "org.example.pictures", params: {target: "file:///a/fax.tiff", mimeType: "image/tiff", fileName: "fax.tiff"}}]);
+			assert.equal(luna().callsTo("palm://com.palm.applicationManager/getResourceInfo").length, 0);
+
+			// A name without an extension goes by its type; what nothing opens says so
+			const errors = [];
+			drawer.cantFindAppError = (sender, response, request) => errors.push([request.fileName, request.mimeType]);
+			drawer.showAttachment({_id: "n", type: "attachment", name: "scan", mimeType: "image/tiff", path: "/a/att_1"});
+			drawer.showAttachment({_id: "u", type: "attachment", name: "data.zzz", mimeType: "application/x-unknown", path: "/a/data.zzz"});
+			drawer.showAttachment({_id: "o", type: "attachment", name: "blob", mimeType: "application/octet-stream", path: "/a/att_2"});
+			await page.env.settle();
+			assert.deepEqual(plain(luna().callsTo("palm://com.palm.applicationManager/getHandlerForMimeType").map((c) => c.payload.mimeType)),
+				["image/tiff", "image/tiff", "application/x-unknown"], "octet-stream is no type to ask by");
+			assert.deepEqual(opened().slice(2), [{id: "org.example.pictures", params: {target: "file:///a/att_1", mimeType: "image/tiff", fileName: "scan"}}]);
+			assert.deepEqual(errors, [["blob", "application/octet-stream"], ["data.zzz", "application/x-unknown"]], "the one with nothing to ask by first");
+
+			// The file's own extension where the name has none; the app
+			// manager's type where Email knows none; and no app, no opening
+			errors.length = 0;
+			drawer.showAttachment({_id: "f", type: "attachment", name: "scan", mimeType: "application/octet-stream", path: "/a.b/att_3.pdf"});
+			await page.env.settle();
+			drawer.showAttachment({_id: "x", type: "attachment", name: "plan.xyz", mimeType: "application/octet-stream", path: "/a/att_4"});
+			await page.env.settle();
+			drawer.showAttachment({_id: "y", type: "attachment", name: "thing.noapp", mimeType: "application/octet-stream", path: "/a/att_5"});
+			await page.env.settle();
+			assert.deepEqual(opened().slice(3), [
+				{id: "org.example.pdf", params: {target: "file:///a.b/att_3.pdf", mimeType: "application/pdf", fileName: "scan"}},
+				{id: "org.example.xyz", params: {target: "file:///a/att_4", mimeType: "application/x-xyz", fileName: "plan.xyz"}}]);
+			assert.deepEqual(errors, [["thing.noapp", "application/octet-stream"]]);
 			assert.deepEqual(otherErrors(), []);
 		});
 
