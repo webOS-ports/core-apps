@@ -287,12 +287,13 @@ describe("Email's inline images", needsRoot, () => {
 			{name: "protocol-relative img, with backslashes", html: "<img src=\"\\\\evil.example\\a.png\">", loads: /<img src="https:\/\/evil\.example\\a\.png">/},
 			{name: "protocol-relative css url", html: "<div style=\"background:url(//evil.example/s.png)\">x</div>", loads: /url\(&quot;https:\/\/evil\.example\/s\.png&quot;\)/},
 			{name: "protocol-relative srcset", html: "<img srcset=\"//evil.example/a.png 2x\">", bar: true},
-			// Never, allowed or not
+			// Never in the html, allowed or not. A style sheet (bar) is fetched
+			// by itself once remote content is allowed.
 			{name: "body background", html: "<html><body background=\"http://evil.example/b.png\"><p>x</p></body></html>"},
-			{name: "link stylesheet", html: "<link rel=\"stylesheet\" href=\"http://evil.example/s.css\"><p>x</p>"},
+			{name: "link stylesheet", html: "<link rel=\"stylesheet\" href=\"http://evil.example/s.css\"><p>x</p>", bar: true},
 			{name: "link preload, prefetch, icon", html: "<link rel=\"preload\" as=\"image\" href=\"http://evil.example/p.png\"><link rel=prefetch href=//evil.example/x><link rel=\"icon\" href=\"http://evil.example/i.ico\"><p>x</p>"},
-			{name: "style @import", html: "<style>@import url(http://evil.example/i.css); @import 'http://evil.example/j.css'; p { color: red }</style><p>x</p>"},
-			{name: "style @import written with css escapes", html: "<style>@\\69mport url(http://evil.example/i.css); @\\49 MPORT 'http://evil.example/j.css'; p { color: red }</style><p>x</p>"},
+			{name: "style @import", html: "<style>@import url(http://evil.example/i.css); @import 'http://evil.example/j.css'; p { color: red }</style><p>x</p>", bar: true},
+			{name: "style @import written with css escapes", html: "<style>@\\69mport url(http://evil.example/i.css); @\\49 MPORT 'http://evil.example/j.css'; p { color: red }</style><p>x</p>", bar: true},
 			{name: "svg image href", html: "<svg width=\"10\" height=\"10\"><image href=\"http://evil.example/a.png\" width=\"10\" height=\"10\"/></svg>"},
 			{name: "svg image xlink:href", html: "<svg xmlns:xlink=\"http://www.w3.org/1999/xlink\"><image xlink:href=\"http://evil.example/a.png\"/></svg>"},
 			{name: "svg use", html: "<svg><use href=\"http://evil.example/sprite.svg#a\"/><use xlink:href=\"//evil.example/sprite.svg#b\"/></svg>"},
@@ -307,7 +308,7 @@ describe("Email's inline images", needsRoot, () => {
 			{name: "a ping", html: "<a href=\"https://good.example/\" ping=\"http://evil.example/ping\">x</a>"},
 			{name: "noscript, whose end is read differently with scripts on", html: "<p>x</p><noscript><p title=\"</noscript><img src=http://evil.example/a.png onerror=alert(1)>\"></p></noscript>"},
 			{name: "template content", html: "<p>x</p><template><img src=\"http://evil.example/a.png\"></template>"},
-			{name: "link in the body", html: "<p>x</p><link rel=\"stylesheet\" href=\"http://evil.example/s.css\"><link rel=\"prefetch\" href=\"//evil.example/x\">"},
+			{name: "link in the body", html: "<p>x</p><link rel=\"stylesheet\" href=\"http://evil.example/s.css\"><link rel=\"prefetch\" href=\"//evil.example/x\">", bar: true},
 			{name: "a css string that reads as the end of the style", html: "<style>p::before { content: \"<\\2f style><img src=http://evil.example/a.png onerror=x>\" }</style>", noElements: "img"},
 			{name: "event handler", html: "<img src=\"data:image/gif;base64,AAAA\" onerror=\"new Image().src='http://evil.example/'\" ONLOAD=\"x()\">"},
 			{name: "form action and button formaction with script", html: "<form action=\"javascript:fetch('http://evil.example/')\"><button formaction=\" JaVaScRiPt:fetch('http://evil.example/')\">x</button></form>"},
@@ -411,6 +412,122 @@ describe("Email's inline images", needsRoot, () => {
 			assert.match(html, /<p>text<\/p>/);
 			assert.match(html, /<form><input name="q"><\/form>/);
 			assert.match(html, /<p>after<\/p>/);
+		});
+
+		it("shows an svg as a picture of itself, with nothing in it that runs or fetches", async () => {
+			const view = await sanitizer([], true);
+			view.remoteContentWasBlocked = false;
+			const html = view.sanitizeHtml("<p>a</p><svg width=\"40\" height=\"20\" class=\"logo\" viewBox=\"0 0 40 20\" onload=\"x()\"><title>The  logo</title>" +
+				"<defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/></linearGradient></defs>" +
+				"<rect id=\"r\" width=\"40\" height=\"20\" fill=\"url(#g)\" transform=\"translate(1,2)\"/><script>x()</script>" +
+				"<image href=\"http://evil.example/a.png\"/><image xlink:href=\"data:image/png;base64,AAAA\"/><image href=\"data:image/svg+xml,<svg/>\"/>" +
+				"<use href=\"#r\"/><use xlink:href=\"//evil.example/s.svg#a\"/>" +
+				"<circle onclick=\"x()\" style=\"fill:url(http://evil.example/p.svg#a)\" mask=\"url(https://evil.example/m.svg#m)\"/>" +
+				"<style>@import 'http://evil.example/i.css'; rect { filter: url(http://evil.example/f.svg#f); stroke: u\\72l(//evil.example/x) }</style>" +
+				"<a href=\"https://evil.example/\"><text>t</text></a><foreignObject><div>hi<img src=\"http://evil.example/b.png\"></div></foreignObject>" +
+				"<svg><rect/></svg></svg><p>b</p>");
+
+			const m = /^<p>a<\/p><img src="data:image\/svg\+xml;charset=utf-8,([^"]*)" width="40" height="20" class="logo" alt="The logo"><p>b<\/p>$/.exec(html);
+			assert.ok(m, html);
+			const svg = decodeURIComponent(m[1]);
+			assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+			assert.match(svg, /<rect id="r" width="40" height="20" fill="url\(#g\)" transform="translate\(1,2\)"\/>/);
+			assert.match(svg, /<linearGradient id="g">/);
+			assert.match(svg, /href="#r"/);
+			assert.match(svg, /href="data:image\/png;base64,AAAA"/);
+			assert.match(svg, /<svg><rect\/><\/svg>|<svg xmlns="[^"]*"><rect\/><\/svg>/, "an svg inside it stays inside it");
+			assert.doesNotMatch(svg, /evil\.example|<script|foreignObject|onclick|onload|@import|image\/svg|x\(\)/);
+			assert.equal(view.wasRemoteContentBlocked(), false, "nothing in it would load if allowed");
+			assert.equal(new view.wrapperNode.ownerDocument.defaultView.DOMParser().parseFromString(svg, "image/svg+xml").getElementsByTagName("parsererror").length, 0);
+		});
+
+		it("leaves out an svg that is too big to be a picture, and takes its size only from plain numbers", async () => {
+			const view = await sanitizer([], false);
+			const big = "<svg><path d=\"" + "M0 0L1 1".repeat(40000) + "\"/></svg>";
+			assert.equal(view.sanitizeHtml("<p>a</p>" + big + "<p>b</p>"), "<p>a</p><p>b</p>");
+			assert.match(view.sanitizeHtml("<svg width=\"expression(1)\" height=\"50%\" style=\"background:url(http://evil.example/a.png)\"><rect/></svg>"),
+				/^<img src="data:image\/svg\+xml;charset=utf-8,[^"]*" height="50%" style="background:url\(&quot;about:invalid&quot;\)">$/);
+		});
+
+		it("fetches the style sheets a mail links to or imports once remote content is allowed, and cleans them like its own", async () => {
+			const mail = "<html><head><link rel=\"stylesheet\" href=\"https://cdn.example.org/css/a.css\">" +
+				"<link rel=\"STYLESHEET\" href=\"//cdn.example.org/css/b.css\" media=\"screen\">" +
+				"<link rel=\"stylesheet\" href=\"https://cdn.example.org/css/print.css\" media=\"print\">" +
+				"<link rel=\"alternate stylesheet\" href=\"https://cdn.example.org/css/alt.css\">" +
+				"<link rel=\"stylesheet\" href=\"local.css\"><link rel=\"stylesheet\" href=\"file:///etc/passwd\">" +
+				"<link rel=\"stylesheet\" href=\"https://cdn.example.org/css/a.css\">" +
+				"<style>@import url(\"https://fonts.example.org/f.css\"); @import 'https://cdn.example.org/css/p.css' print; p { color: red }</style>" +
+				"</head><body><p>x</p></body></html>";
+			const wanted = ["https://cdn.example.org/css/a.css", "https://cdn.example.org/css/b.css", "https://fonts.example.org/f.css"];
+
+			// Not allowed: the bar, and nothing is fetched
+			let view = await sanitizer([], false);
+			const fetched = [];
+			view.fetchStyleSheet = (url, callback) => {
+				fetched.push({url, callback});
+				return {abort() {}};
+			};
+			view.remoteContentWasBlocked = false;
+			let html = view.sanitizeHtml(mail);
+			assert.equal(view.wasRemoteContentBlocked(), true);
+			assert.doesNotMatch(html, /example\.org|<link|import/);
+			view.$.wrapper.setContent(html);
+			view.loadRemoteStyleSheets();
+			assert.equal(fetched.length, 0);
+			view.remoteStyleSheets = ["https://cdn.example.org/css/a.css"];
+			view.loadRemoteStyleSheets();
+			assert.equal(fetched.length, 0, "whatever was noted");
+
+			// Allowed: each once, in order, none of the others
+			view.setAllowRemoteContent(true);
+			view.remoteContentWasBlocked = false;
+			html = view.sanitizeHtml(mail);
+			assert.equal(view.wasRemoteContentBlocked(), false);
+			assert.doesNotMatch(html, /example\.org|<link|import/);
+			assert.deepEqual(Array.from(view.remoteStyleSheets), wanted);
+			view.$.wrapper.setContent(html);
+			view.loadRemoteStyleSheets();
+			assert.deepEqual(fetched.map((f) => f.url), wanted);
+
+			// They arrive out of order, and go in in the order asked for
+			fetched[1].callback("* { box-sizing: border-box } .b { color: blue; background: url(data:image/gif;base64,AAAA) } .b::after { content: '</style><img src=x onerror=y()>' }");
+			fetched[2].callback("@import url(https://evil.example/more.css); @font-face { font-family: F; src: url(f.woff) }\n" +
+				"body { margin: 0 } p { font-family: F; background: url('../img/bg.png'), url(/root.png), url(//other.example.org/o.png), url(javascript:x) }");
+			fetched[0].callback(".a { color: green }");
+			const sheets = Array.from(view.wrapperNode.querySelectorAll("style"));
+			assert.deepEqual(sheets.map((el) => el.getAttribute("data-remote-sheet")), ["0", "1", "2", null]);
+			assert.equal(view.wrapperNode.querySelectorAll("img").length, 0, "a sheet is text, whatever is in it");
+			assert.match(sheets[0].textContent, /\.divhtmlview-wrapper \.a \{ color: green; \}/);
+			assert.match(sheets[1].textContent, /\.divhtmlview-wrapper \* \{ box-sizing: border-box; \}/);
+			assert.match(sheets[1].textContent, /url\("?data:image\/gif;base64,AAAA"?\)/);
+			assert.match(sheets[2].textContent, /url\("https:\/\/cdn\.example\.org\/img\/bg\.png"\)|url\("https:\/\/fonts\.example\.org\/img\/bg\.png"\)/);
+			assert.match(sheets[2].textContent, /url\("https:\/\/fonts\.example\.org\/root\.png"\), url\("https:\/\/other\.example\.org\/o\.png"\), url\("about:invalid"\)/);
+			assert.doesNotMatch(sheets[2].textContent, /evil\.example|import|javascript/);
+			assert.match(sheets[2].textContent, /^\.divhtmlview-wrapper \{ margin: 0px; \}$/m, "body is the message");
+			assert.equal(fetched.length, 3, "what a fetched sheet imports is not followed");
+			assert.equal(view.remoteStyleSheets.length, 0, "nor kept for later");
+
+			// A sheet that arrives for a message no longer on show is dropped
+			html = view.sanitizeHtml(mail);
+			view.$.wrapper.setContent(html);
+			view.loadRemoteStyleSheets();
+			assert.equal(fetched.length, 6);
+			view.$.wrapper.setContent(view.sanitizeHtml("<p>the next mail</p>"));
+			view.loadRemoteStyleSheets();
+			fetched[3].callback(".late { color: red }");
+			assert.equal(view.wrapperNode.querySelectorAll("style").length, 0);
+			assert.equal(fetched.length, 6);
+		});
+
+		it("asks for at most eight style sheets, and for none that is not on the network", async () => {
+			const view = await sanitizer([], true);
+			let mail = "";
+			for (let i = 0; i < 12; i++) {
+				mail += "<link rel=\"stylesheet\" href=\"http://cdn.example.org/" + i + ".css\">";
+			}
+			view.sanitizeHtml(mail + "<link rel=\"stylesheet\" href=\"data:text/css,p{}\"><link rel=\"stylesheet\" href=\"cid:one@x\"><link rel=\"icon\" href=\"http://cdn.example.org/i.css\">");
+			assert.equal(view.remoteStyleSheets.length, 8);
+			assert.equal(view.remoteStyleSheets[7], "http://cdn.example.org/7.css");
 		});
 
 		it("cleans a 300 KB newsletter completely", async (t) => {

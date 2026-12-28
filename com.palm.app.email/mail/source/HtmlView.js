@@ -298,10 +298,16 @@ enyo.kind({
      * nothing), cleaned there, and written out again.
      *
      *  - Never: anything that runs or embeds (REMOVED_ELEMENTS), on...
-     *    attributes, javascript: urls, <link>, <meta> (a refresh), <base>.
-     *    <svg> and <math> go whole: what the parser makes of them does not
-     *    survive being written out and read again unchanged, which is how
-     *    markup gets past a cleaner, and mail does not need them.
+     *    attributes, javascript: urls, <meta> (a refresh), <base>.
+     *    <math> goes whole: what the parser makes of it does not survive
+     *    being written out and read again unchanged, which is how markup
+     *    gets past a cleaner, and mail does not need it.
+     *  - An <svg> is shown as an image of itself (svgImage): as an image it
+     *    runs nothing and fetches nothing, and none of its markup is in the
+     *    page to be read again.
+     *  - A style sheet the mail links to or imports is not in the html that
+     *    comes out. With remote content allowed it is fetched afterwards
+     *    and cleaned like the mail's own <style> (loadRemoteStyleSheets).
      *  - Only when remote content is allowed: every url the page would fetch
      *    by itself (RESOURCE_ATTRIBUTES, srcset, css url()). Blocking one
      *    sets remoteContentWasBlocked.
@@ -311,6 +317,11 @@ enyo.kind({
      */
     REMOVED_ELEMENTS: "script, object, embed, iframe, frame, frameset, applet, bgsound, link, meta, base, " +
         "noscript, noembed, noframes, xmp, plaintext, template, svg, math",
+    SVG_REMOVED_ELEMENTS: "script, foreignObject, iframe, object, embed, link, meta, base",
+    SVG_MAX_BYTES: 256 * 1024,
+    REMOTE_SHEETS_MAX: 8,
+    REMOTE_SHEET_MAX_BYTES: 512 * 1024,
+    REMOTE_SHEET_TIMEOUT: 15000,
     RESOURCE_ATTRIBUTES: {src: true, poster: true, background: true, lowsrc: true, dynsrc: true},
     SRCSET_ATTRIBUTES: {srcset: true, imagesrcset: true},
     SCRIPT_URL_REGEX: /^(javascript|vbscript|data):/i,
@@ -324,13 +335,28 @@ enyo.kind({
             Array.prototype.forEach.call(doc.querySelectorAll(selector), fn);
         };
 
+        this.remoteStyleSheets = [];
+        each("svg", function (el) {
+            // The outer ones; what is inside one goes with it
+            if (el.parentNode && !(el.parentNode.closest && el.parentNode.closest("svg"))) {
+                var image = that.svgImage(el, doc);
+                if (image) {
+                    el.parentNode.replaceChild(image, el);
+                }
+            }
+        });
+        each("link", function (el) {
+            if (/(^|\s)stylesheet(\s|$)/i.test(el.getAttribute("rel") || "") && !/(^|\s)alternate(\s|$)/i.test(el.getAttribute("rel") || "")) {
+                that.wantRemoteStyleSheet(el.getAttribute("href"), el.getAttribute("media"));
+            }
+        });
         each(this.REMOVED_ELEMENTS, function (el) {
             if (el.parentNode) {
                 el.parentNode.removeChild(el);
             }
         });
         each("style", function (el) {
-            el.textContent = that.sanitizeStyleSheet(el.textContent);
+            el.textContent = that.sanitizeStyleSheet(el.textContent, true);
         });
         each("*", function (el) {
             // Not <html>, <head> and <body>: they are not written out
@@ -346,6 +372,88 @@ enyo.kind({
             html += el.outerHTML;
         });
         return html + (doc.body ? doc.body.innerHTML : "");
+    },
+
+    // An <img> that shows the <svg>, or nothing if it cannot be one. An svg
+    // shown as an image runs no script and loads nothing from anywhere; what
+    // would do either is taken out all the same, so that the picture is as
+    // harmless when it is saved or opened by itself.
+    svgImage: function (svg, doc) {
+        var that = this, i, j;
+        var all = Array.prototype.slice.call(svg.querySelectorAll(this.SVG_REMOVED_ELEMENTS));
+        for (i = 0; i < all.length; i++) {
+            if (all[i].parentNode) {
+                all[i].parentNode.removeChild(all[i]);
+            }
+        }
+        all = [svg].concat(Array.prototype.slice.call(svg.querySelectorAll("*")));
+        for (i = 0; i < all.length; i++) {
+            var el = all[i], attributes = el.attributes;
+            if (el.localName === "style") {
+                el.textContent = this.filterCss(this.cssUnescaped(el.textContent).replace(/@import\b[^;]*;?/gi, ""), true);
+            }
+            for (j = attributes.length - 1; j >= 0; j--) {
+                var raw = attributes[j].name, name = raw.replace(/^xlink:/i, "").toLowerCase(), value = attributes[j].value;
+                if (name.indexOf("on") === 0) {
+                    el.removeAttribute(raw);
+                } else if (name === "href" || name === "src") {
+                    // Its own parts (#id) and pictures written into it
+                    var url = this.urlText(value);
+                    if (url.charAt(0) !== "#" && !/^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(url)) {
+                        el.removeAttribute(raw);
+                    }
+                } else if (/\(|\\/.test(value)) {
+                    // style, and fill, filter, mask, ... with a url()
+                    var clean = that.filterCss(that.cssUnescaped(value), true);
+                    if (clean !== value) {
+                        el.setAttribute(raw, clean);
+                    }
+                }
+            }
+        }
+
+        var xml;
+        try {
+            xml = new XMLSerializer().serializeToString(svg);
+            // Only what reads as one svg document again
+            var parsed = new DOMParser().parseFromString(xml, "image/svg+xml");
+            if (xml.length > this.SVG_MAX_BYTES || !parsed.documentElement || parsed.documentElement.localName !== "svg" ||
+                    parsed.getElementsByTagName("parsererror").length) {
+                return null;
+            }
+        } catch (e) {
+            return null;
+        }
+
+        var image = doc.createElement("img"), title = svg.querySelector("title");
+        var alt = svg.getAttribute("aria-label") || (title && title.textContent) || "";
+        image.setAttribute("src", "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml));
+        ["width", "height", "class", "style", "align"].forEach(function (name) {
+            var value = svg.getAttribute(name);
+            if (value && (name === "class" || name === "style" || /^\s*\d+(\.\d+)?(px|%)?\s*$/.test(value))) {
+                image.setAttribute(name, value);
+            }
+        });
+        if (alt) {
+            image.setAttribute("alt", alt.replace(/\s+/g, " ").substr(0, 200));
+        }
+        return image;
+    },
+
+    // A style sheet the mail asks for by address (<link>, @import). It counts
+    // as blocked remote content until that is allowed, and is fetched after
+    // the message is on show then (loadRemoteStyleSheets). Only for all
+    // media or the screen.
+    wantRemoteStyleSheet: function (href, media) {
+        var url = this.urlText(href);
+        media = String(media || "").replace(/^\s+|\s+$/g, "");
+        if (!url || this.resourceKind(url) !== "remote" || (media && !/^(all|screen)$/i.test(media))) {
+            return;
+        }
+        url = this.remoteUrl(url);
+        if (url && this.remoteStyleSheets.length < this.REMOTE_SHEETS_MAX && this.remoteStyleSheets.indexOf(url) === -1) {
+            this.remoteStyleSheets.push(url);
+        }
     },
 
     sanitizeElement: function (el) {
@@ -484,7 +592,8 @@ enyo.kind({
     // image-set(). cid: becomes the part's file (or stays, to be filled in
     // later), data: and #fragment stay, a remote one stays if remote content
     // is allowed, anything else is made a url that loads nothing.
-    filterCss: function (css) {
+    // localOnly (an svg's css): nothing but data: and #fragment stays.
+    filterCss: function (css, localOnly) {
         var that = this;
         // Most css names no url at all
         if (!/\(|<\//.test(css)) {
@@ -494,6 +603,8 @@ enyo.kind({
             var url = that.urlText(text), kind = that.resourceKind(url), mapped = "";
             if (kind === "data" || kind === "local") {
                 return whole;
+            } else if (localOnly) {
+                mapped = "";
             } else if (kind === "cid") {
                 mapped = that.cidUrl(url);
                 if (!mapped) {
@@ -529,18 +640,26 @@ enyo.kind({
     // frame and the recipients button under its arrow, for as long as the mail
     // was open, and a dark-mode "body { background }" would have coloured the
     // app. Every rule is narrowed to the message (scope); html, body and :root
-    // become the message itself. @import and stylesheet links are dropped (they
-    // load from outside, and what they bring could not be narrowed);
-    // @font-face and @keyframes are kept as they are. Then the urls in it are
-    // treated as everywhere else (filterCss).
-    sanitizeStyleSheet: function (css) {
+    // become the message itself. An @import is taken out, before the page
+    // parses the sheet (which would fetch it); with imports set, what it
+    // names is noted to be fetched and cleaned by itself
+    // (wantRemoteStyleSheet). @font-face and @keyframes are kept as they
+    // are. Then the urls in it are treated as everywhere else (filterCss).
+    sanitizeStyleSheet: function (css, imports) {
+        var that = this;
         // An at-rule's name may be written with escapes ("@\69mport")
         css = css.replace(/@((?:\\[0-9a-f]{1,6}[ \t\n\r\f]?|\\[^\n\r\f0-9a-f]|[-\w])+)/gi, function (whole) {
             return /\\/.test(whole) ? "@" + whole.substr(1).replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?|\\(.)/gi, function (m, hex, ch) {
                 return ch !== undefined ? ch : String.fromCharCode(parseInt(hex, 16) || 0x20);
             }) : whole;
         });
-        css = css.replace(/@import\b[^;]*;?/gi, "");
+        css = css.replace(/@import\b([^;]*);?/gi, function (whole, rest) {
+            var m = /^\s*(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)|"([^"]*)"|'([^']*)')\s*([^;]*)$/i.exec(rest);
+            if (imports && m) {
+                that.wantRemoteStyleSheet(m[1] || m[2] || m[3] || m[4] || m[5], m[6]);
+            }
+            return "";
+        });
         return this.filterCss(this.styleScope ? this.scopeCss(css, this.styleScope) : css);
     },
 
@@ -907,6 +1026,89 @@ enyo.kind({
         return filled;
     },
 
+    // The style sheets the message on show asked for by address, once remote
+    // content is allowed: each is fetched, cleaned and narrowed to the
+    // message like a <style> of the mail, and put before the mail's own
+    // styles, in the order they were asked for. What a fetched sheet imports
+    // in turn is not followed.
+    loadRemoteStyleSheets: function () {
+        var that = this, urls = this.remoteStyleSheets || [], load = (this.styleSheetLoad || 0) + 1;
+        this.styleSheetLoad = load;
+        this.remoteStyleSheets = [];
+        (this.styleSheetRequests || []).forEach(function (request) {
+            if (request && request.abort) {
+                request.abort();
+            }
+        });
+        this.styleSheetRequests = [];
+        if (!this.allowRemoteContent) {
+            return;
+        }
+        urls.forEach(function (url, index) {
+            that.styleSheetRequests.push(that.fetchStyleSheet(url, function (css) {
+                if (load === that.styleSheetLoad && !that.destroyed && css) {
+                    that.addRemoteStyleSheet(css, url, index);
+                }
+            }));
+        });
+    },
+
+    // callback(text), or callback("") if there is none to be had
+    fetchStyleSheet: function (url, callback) {
+        var xhr = new XMLHttpRequest(), max = this.REMOTE_SHEET_MAX_BYTES, done = false;
+        var finish = function (css) {
+            if (!done) {
+                done = true;
+                callback(css);
+            }
+        };
+        xhr.open("GET", url, true);
+        xhr.timeout = this.REMOTE_SHEET_TIMEOUT;
+        xhr.onprogress = function (event) {
+            if (event.loaded > max) {
+                xhr.abort();
+            }
+        };
+        xhr.onload = function () {
+            var css = xhr.status === 200 ? String(xhr.responseText || "") : "";
+            finish(css.length <= max ? css : "");
+        };
+        xhr.onerror = xhr.ontimeout = xhr.onabort = function () {
+            finish("");
+        };
+        xhr.send();
+        return xhr;
+    },
+
+    addRemoteStyleSheet: function (css, url, index) {
+        var that = this, wrapper = this.wrapperNode || this.$.wrapper.hasNode();
+        if (!wrapper) {
+            return;
+        }
+        // What the sheet names beside itself is at its own address
+        css = css.replace(new RegExp(this.CSS_ANY_URL_REGEX), function (whole, dq, sq, bare) {
+            var text = that.urlText((dq !== undefined ? dq : (sq !== undefined ? sq : bare)).replace(/\\([\s\S])/g, "$1"));
+            if (!text || that.resourceKind(text) !== "other" || /^[a-z][-+.a-z0-9]*:/i.test(text)) {
+                return whole;
+            }
+            try {
+                return "url(" + JSON.stringify(new URL(text, url).href) + ")";
+            } catch (e) {
+                return whole;
+            }
+        });
+        var style = document.createElement("style"), before = wrapper.firstChild;
+        style.setAttribute("data-remote-sheet", String(index));
+        style.textContent = this.sanitizeStyleSheet(css, false);
+        while (before && before.nodeType === 1 && before.hasAttribute("data-remote-sheet") &&
+                Number(before.getAttribute("data-remote-sheet")) < index) {
+            before = before.nextSibling;
+        }
+        wrapper.insertBefore(style, before);
+        // The message may be another size with it
+        this.imageLoaded();
+    },
+
     isReady: function () {
         return this.viewReady;
     },
@@ -955,6 +1157,7 @@ enyo.kind({
         this.$.wrapper.setContent(cleanHtml);
         // What is on show now belongs to the parts given for this message
         this.cidDomCurrent = true;
+        this.loadRemoteStyleSheets();
 
         this.fitWidth();
 
