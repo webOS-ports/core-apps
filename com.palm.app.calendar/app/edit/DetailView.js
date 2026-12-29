@@ -79,7 +79,7 @@ enyo.kind({
                         ]}
                     ]},
                     {name: "noteContainer", kind: enyo.RowItem, className: "enyo-flat-shadow enyo-last", components: [
-                        {name: "note", className: "detail-view-note", allowHtml: true}
+                        {name: "note", kind: enyo.HtmlContent, className: "detail-view-note", onLinkClick: "noteLinkClicked"}
                     ]}
                 ]}
             ]},
@@ -91,6 +91,7 @@ enyo.kind({
                 //]}
             ]}
         ]},
+        {name: "openLink", kind: enyo.PalmService, service: enyo.palmServices.application, method: "open"},
         {kind             : "ApplicationEvents",
             onWindowHidden: "closeClicked"
         },
@@ -289,9 +290,12 @@ enyo.kind({
 
         this.formatAttendeeLabels(event);
 
-        ui.note.setContent(Utilities.getIndexedEventNote(event));
+        // The note as text with links to tap, also where it is stored as HTML
+        // or as Exchange's text form of an invitation (shared/NoteText.js).
+        var noteHtml = NoteText.toHtml(event.note);
+        ui.note.setContent(noteHtml);
 
-        ui.noteContainer.setShowing(!!(event.note && event.note.length));
+        ui.noteContainer.setShowing(!!noteHtml.length);
 
         var isReadOnly = enyo.application.calendarsManager.isCalendarReadOnly(event.calendarId);
         ui.btnDelete.setShowing(!isReadOnly);
@@ -305,6 +309,15 @@ enyo.kind({
         }
 
         this.$.formatterCache.formatsChanged();	// Clear the cached formatters so that they can be rebuilt.
+    },
+
+    // A link in the note. The system picks the app: the browser, Email for an
+    // address, Messaging for a Teams meeting (its chat).
+    noteLinkClicked: function noteLinkClicked(inSender, inUrl) {
+        if (inUrl) {
+            this.$.openLink.call({target: inUrl});
+        }
+        return true;
     },
 
     launchMaps: function launchMaps(inSender) {

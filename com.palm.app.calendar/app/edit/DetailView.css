@@ -171,3 +171,21 @@ div:last-child > .contact-row {
 	width							: 52px;
 	position						: absolute;
 }
+
+/* The note (shared/NoteText.js): an address of several lines breaks where it
+   has to, a link looks like one, and a line of underscores is a rule. */
+.detail-view-note {
+	white-space: normal;
+	text-overflow: clip;
+	word-wrap: break-word;
+	overflow-wrap: anywhere;
+}
+.detail-view-note .note-link {
+	color: #2a70c0;
+	text-decoration: underline;
+}
+.detail-view-note .note-rule {
+	border: 0;
+	border-top: 1px solid #bebebe;
+	margin: 8px 0;
+}

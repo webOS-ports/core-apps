@@ -31,6 +31,7 @@ enyo.depends(
     "../shared/CalendarEvent.js",
     "../shared/DatabaseManager.js",
     "../shared/FormatterCache.js",
+    "../shared/NoteText.js",
     "../shared/Utilities.js",
     "../../libs/date.js"
 );
