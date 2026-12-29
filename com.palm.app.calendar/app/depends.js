@@ -48,6 +48,7 @@ enyo.depends(
     "shared/MeetingTimeFormatter.js",
     "shared/FormatterCache.js",
     "shared/JumpToView.js",
+    "shared/NoteText.js",
     "shared/Utilities.js",
     "PhoneLayout.css"           // last: it overrides the views' own sheets
 );
