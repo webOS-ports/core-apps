@@ -1159,6 +1159,40 @@ EmailApp.Util.finagleMimeType = function (filepath, originalMimetype) {
 };
 
 
+// The image types the page itself can show, in an <img>: a thumbnail, the
+// preview. An <img> runs no script and fetches nothing for an SVG, so that
+// one is safe there (and only there).
+EmailApp.Util.viewableImageTypes = {
+    "image/png": true, "image/jpeg": true, "image/jpg": true, "image/pjpeg": true, "image/gif": true,
+    "image/webp": true, "image/bmp": true, "image/x-ms-bmp": true, "image/svg+xml": true
+};
+
+// The image type of a part if the page can show it, going by its type, or by
+// its file or name where the type says nothing (EAS: application/octet-stream).
+EmailApp.Util.viewableImageType = function (part) {
+    var candidates = [part.path, part.name];
+    for (var i = 0; i < candidates.length; i++) {
+        var type = (EmailApp.Util.finagleMimeType(candidates[i], part.mimeType) || "").toLowerCase();
+        if (EmailApp.Util.viewableImageTypes[type] === true) {
+            return type;
+        }
+    }
+    return undefined;
+};
+
+// A file's path as a file:// url, safe to put in an attribute or in css.
+EmailApp.Util.fileUrl = function (path) {
+    if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path)) {
+        return path; // none, or a url already
+    }
+    var encoded = path.split("/").map(function (segment) {
+        return encodeURIComponent(segment).replace(/['()]/g, function (c) {
+            return "%" + c.charCodeAt(0).toString(16);
+        });
+    }).join("/");
+    return path.charAt(0) === "/" ? "file://" + encoded : encoded;
+};
+
 EmailApp.Util.mimeTypeTable = {
     '.aif': 'audio/aiff',
     '.aifc': 'audio/aiff',
@@ -1213,6 +1247,8 @@ EmailApp.Util.mimeTypeTable = {
     '.pcx': 'image/x-pcx',
     '.pdf': 'application/pdf',
     '.png': 'image/png',
+    '.svg': 'image/svg+xml',
+    '.webp': 'image/webp',
     '.pot': 'application/vnd.ms-powerpoint',
     '.ppa': 'application/vnd.ms-powerpoint',
     '.pps': 'application/vnd.ms-powerpoint',

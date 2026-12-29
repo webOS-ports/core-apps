@@ -63,8 +63,15 @@ enyo.kind({
                 {name: "list", kind: "Repeater", onSetupRow: "getAttachmentItem"}
             ]}
         ]},
-        {name: "getResourceInfo", kind: "enyo.PalmService", service: enyo.palmServices.application,
-            onSuccess: "openAttachment",
+        // Which app opens a file. Not getResourceInfo: that is for
+        // appmanager.management (installing and removing apps), which Email
+        // does not hold, and the bus refused it: nothing but a picture opened.
+        {name: "handlerForExtension", method: "getHandlerForExtension", kind: "enyo.PalmService", service: enyo.palmServices.application,
+            onSuccess: "handlerFound",
+            onFailure: "handlerForType"
+        },
+        {name: "handlerForMimeType", method: "getHandlerForMimeType", kind: "enyo.PalmService", service: enyo.palmServices.application,
+            onSuccess: "handlerFound",
             onFailure: "cantFindAppError"
         },
         {name: "appOpen", method: "open", kind: "enyo.PalmService", service: enyo.palmServices.application,
@@ -90,8 +97,8 @@ enyo.kind({
         this.attachments = [];
     },
 
-    inlineDownloadComplete: function () {
-        this.doInlineDownloaded();
+    inlineDownloadComplete: function (inSender, part) {
+        this.doInlineDownloaded(part);
     },
 
     destroy: function () {
@@ -149,6 +156,7 @@ enyo.kind({
     },
 
     doSaveAll: function () {
+        this.setQuietParts(null); // asked for now
         var attachments = this.attachments, Attachment = EmailApp.Facades.Attachment, message = this.message;
         attachments.forEach(function (attch) {
             // Try to generate a filename if the file is unnamed
@@ -167,6 +175,9 @@ enyo.kind({
     },
 
     doSaveSingle: function () {
+        if (this.targetPart && this.quietParts) {
+            delete this.quietParts[this.targetPart._id]; // asked for now
+        }
         var Attachment = EmailApp.Facades.Attachment;
         if (this.targetPart.path) {
             var fileName = EmailApp.Facades.Attachment.getAttachmentName(this.targetPart);
@@ -223,7 +234,9 @@ enyo.kind({
         var name = part.name;
         var mimeType = part.mimeType;
 
-        mimeType = EmailApp.Util.finagleMimeType(path, mimeType) || "application/octet-stream";
+        // An image the page can show itself, whatever the part's type says
+        var imageType = EmailApp.Util.viewableImageType(part);
+        mimeType = imageType || EmailApp.Util.finagleMimeType(path, mimeType) || "application/octet-stream";
 
         if (mimeType.indexOf("audio") === 0) {
             if (targetRow && !targetRow.isAudioControl()) {
@@ -231,19 +244,11 @@ enyo.kind({
                 targetRow.render();
             }
             // Do nothing because the AudioTag widget handles taps for audio files?
-        } else if (mimeType.indexOf("image") === 0) {
-            // FIXME: Hack to get images displaying. We will be using a full featured
-            // image viewer later. Remove this whole block when that happens.
-            var newPath;
-
-            // Extractfs and photos app don't support gif
-            var isSupported = (mimeType.toLowerCase() !== "image/gif")
-
-            if (isSupported) {
-                newPath = "file:///var/luna/data/extractfs/" + path + ":0:0:600:600:3";
-            } else {
-                newPath = path;
-            }
+        } else if (imageType) {
+            // Shown from the file itself. (This was a 600x600 rendering from
+            // extractfs, which LuneOS does not have.) Photos takes no gif.
+            var isSupported = (imageType !== "image/gif");
+            var newPath = EmailApp.Util.fileUrl(path);
 
             this.$.preview.validateComponents();
             this.$.imageView.setCenterSrc(newPath);
@@ -263,16 +268,46 @@ enyo.kind({
             if (path[0] === "/") {
                 path = "file://" + path;
             }
-            // check if this path works
-            var request = this.$.getResourceInfo.call({
-                uri: path,
-                mime: mimeType,
-                fileName: name
-            });
-
-            request.fileName = name;
-            request.mimeType = mimeType;
+            // By the name's extension (the file's, if the name has none),
+            // then by the type
+            var extension = EmailApp.Util.getExtension(name) || EmailApp.Util.getExtension(path.substring(path.lastIndexOf("/") + 1));
+            var asked = {uri: path, fileName: name, mimeType: mimeType};
+            if (extension && /^[a-z0-9]+$/.test(extension)) {
+                enyo.mixin(this.$.handlerForExtension.call({extension: extension}), asked);
+            } else {
+                this.handlerForType(this, null, asked);
+            }
         }
+    },
+
+    handlerForType: function (inSender, response, request) {
+        if (!request.mimeType || request.mimeType === "application/octet-stream") {
+            this.cantFindAppError(inSender, response, request);
+            return;
+        }
+        enyo.mixin(this.$.handlerForMimeType.call({mimeType: request.mimeType}),
+            {uri: request.uri, fileName: request.fileName, mimeType: request.mimeType});
+    },
+
+    handlerFound: function (inSender, response, request) {
+        if (!response || !response.appId) {
+            if (inSender === this.$.handlerForExtension) {
+                this.handlerForType(inSender, response, request);
+            } else {
+                this.cantFindAppError(inSender, response, request);
+            }
+            return;
+        }
+        // The type the file was found to be; the app manager's own answer
+        // only where there is none (it says "pdf" for a pdf)
+        var known = request.mimeType && request.mimeType !== "application/octet-stream";
+        this.openAttachment(inSender, {
+            returnValue: true,
+            uri: request.uri,
+            appIdByExtension: response.appId,
+            mimeByExtension: known ? request.mimeType : (/\//.test(response.mimeType || "") ? response.mimeType : request.mimeType),
+            fileName: request.fileName
+        });
     },
 
     /** different than show. Used to open attachment in a corresponding application */
@@ -282,7 +317,8 @@ enyo.kind({
             var params = {
                 'target': resourceInfo.uri,
                 'mimeType': resourceInfo.mimeByExtension,
-                'fileName': this.targetPart && this.targetPart.name || resourceInfo.fileName
+                // The name asked with: targetPart is whatever was tapped last
+                'fileName': resourceInfo.fileName || this.targetPart && this.targetPart.name
             };
 
             // Try to generate a filename if the file is unnamed
@@ -375,12 +411,17 @@ enyo.kind({
         }
     },
 
-    setEmail: function (email) {
+    // hiddenParts, if given: see setHiddenParts
+    setEmail: function (email, hiddenParts) {
         this.email = email;
         this.message = email && email.data;
+        if (hiddenParts) {
+            this.hiddenParts = hiddenParts;
+        }
 
         if (!email) {
             this.attachments = [];
+            this.allAttachments = [];
             this.$.list.destroyControls();
             return;
         }
@@ -492,8 +533,34 @@ enyo.kind({
             })();
         }
 
-        this.attachments = attachments;
+        this.allAttachments = attachments;
+        this.attachments = this._listedAttachments();
         this._attachmentsListChanged();
+    },
+
+    // The parts (by _id) that are not listed: the inline images the message
+    // shows in its body (MessageDisplay). They get no row, are not counted,
+    // and "Save All" leaves them out, as other mail programs do.
+    setHiddenParts: function (partIds) {
+        this.hiddenParts = partIds || {};
+        if (!this.email) {
+            return;
+        }
+        var listed = this._listedAttachments();
+        var same = listed.length === this.attachments.length && listed.every(function (part, i) {
+            return part === this.attachments[i];
+        }, this);
+        if (!same) {
+            this.attachments = listed;
+            this._attachmentsListChanged();
+        }
+    },
+
+    _listedAttachments: function () {
+        var hidden = this.hiddenParts || {};
+        return (this.allAttachments || []).filter(function (part) {
+            return !(part._id && hidden[part._id] === true);
+        });
     },
 
     _attachmentsListChanged: function () {
@@ -558,7 +625,20 @@ enyo.kind({
         return filenames.join(", ");
     },
 
-    attachmentDownloadError: function (error) {
+    // The parts (by _id) that are being downloaded without the user having
+    // asked: the inline images of the message on show (MessageDisplay). An
+    // error for one of those is not put up, unless the user asked for the
+    // part here as well.
+    setQuietParts: function (partIds) {
+        this.quietParts = partIds || {};
+    },
+
+    attachmentDownloadError: function (error, part) {
+        if (part && this.quietParts && this.quietParts[part._id]) {
+            this.log("inline part " + part._id + " not downloaded: " + (error && error.errorText));
+            return;
+        }
+
         var message = EmailAccount.getErrorString(error.errorCode) || $L("An error occurred while downloading the attachment.");
 
         MailErrorDialog.displayError(this,
@@ -695,10 +775,12 @@ enyo.kind({
 
         // If it's done downloading, update the path
         if (path) {
+            // Downloaded just now, not a part that had its file all along
+            var arrived = this.part.path !== path;
             this.part.path = path;
 
             // Update icon for images
-            this.updateIconAndLabel(this.part, true);
+            this.updateIconAndLabel(this.part, arrived);
 
             if (this.showAttachmentRequested) {
                 if (enyo.windows.getActiveWindow() === window) {
@@ -711,7 +793,8 @@ enyo.kind({
     },
 
     _downloadError: function (inSender, result) {
-        this.owner.attachmentDownloadError(result);
+        this.owner.attachmentDownloadError(result, this.userRequested ? undefined : this.part);
+        this.userRequested = false;
     },
 
     showAttachment: function () {
@@ -752,6 +835,8 @@ enyo.kind({
     },
 
     download: function () {
+        // Asked for here, whoever else is downloading the part
+        this.userRequested = true;
         if (!this.composeMode) {
             this.showAttachmentRequested = true;
         }
@@ -800,26 +885,29 @@ enyo.kind({
             );
         }
 
-        var mimeType = EmailApp.Util.finagleMimeType(part.path || part.name, part.mimeType);
+        var imageType = EmailApp.Util.viewableImageType(part);
+        var mimeType = imageType || EmailApp.Util.finagleMimeType(part.path || part.name, part.mimeType);
         var iconClass = EmailApp.Facades.Attachment.getIconFromMimeType(mimeType);
 
-        if (window.PalmSystem && part.path && (extension === '.jpg' || extension === '.png' || extension === '.jpeg')) {
-            this.$.itemIcon.setClassName("attachment-icon");
-
-            // FIXME validate path
-            var thumbnailUrl = "file:///var/luna/data/extractfs/" + encodeURI(part.path) + ":0:0:41:41:4)";
+        if (part.path && imageType && !(part.estimatedSize > this.THUMBNAIL_MAX_BYTES)) {
+            // The downloaded picture itself, sized by css. (This was a 41x41
+            // rendering from extractfs, which LuneOS does not have.)
             this.$.itemIcon.setClassName("attachment-icon attachment-thumbnail");
-            //this.$.itemIcon.applyStyle("background", "url(" + thumbnailUrl ")");
-            this.$.itemThumbnail.setSrc(thumbnailUrl);
+            this.$.itemThumbnail.setSrc(EmailApp.Util.fileUrl(part.path));
             this.$.itemThumbnail.show();
         } else {
             this.$.itemIcon.setClassName("attachment-icon " + iconClass);
         }
 
         if (isDownloaded && part.type === 'inline') {
-            this.doInlineDownloaded();
+            this.doInlineDownloaded(part);
         }
     },
+
+    // The page decodes the whole picture to draw its thumbnail; there is no
+    // cheaper way without extractfs. Past this size the row keeps the image
+    // icon instead.
+    THUMBNAIL_MAX_BYTES: 4 * 1024 * 1024,
 
     _sizeDisplayExtensions: [' bytes', 'k', 'mb', 'gb', 'tb'],
     calcSizeDisplay: function (bytes) {

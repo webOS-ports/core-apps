@@ -87,6 +87,13 @@
     width: 31px;
     height: 31px;
     margin: 3px 5px 7px 5px;
+    /* the picture itself, whatever its shape, cut to the square */
+    object-fit: cover;
+}
+
+/* The thumbnail stands in for the type's icon */
+.attachment-icon.attachment-thumbnail {
+    background-image: none;
 }
 
 .enyo-progress-button-client > .audio-info-box {

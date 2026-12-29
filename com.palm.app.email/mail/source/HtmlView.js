@@ -28,8 +28,14 @@ enyo.kind({
     },
 
     published: {
+        // Content id -> local file path of the message's inline parts ("" for
+        // a part that is not downloaded yet), keyed as cidKeys() gives them.
+        // Filled by setInlineParts().
         cidMap: {},
-        allowRemoteContent: true
+        // Remote (http/https) images are blocked by default for privacy
+        // (tracking pixels); the message display offers a "Load Images"
+        // affordance that flips this to true and re-renders.
+        allowRemoteContent: false
     },
 
     create: function () {
@@ -199,6 +205,8 @@ enyo.kind({
     		
         // This will get set to true if checkAllowExternalResource blocks a url
         this.remoteContentWasBlocked = false;
+        // The content ids this body refers to, in the order they come up
+        this.cidRefs = [];
 
         var isHtml = (contentType.toLowerCase() == "text/html");
 
@@ -231,7 +239,7 @@ enyo.kind({
     mapUrl: function (url, tagName, attribName) {
         if (this.CID_REGEX.test(url)) {
             // replace cid: reference with local file path
-            return this.cidMap[url.substr(4)] || "";
+            return this.cidPath(url) || "";
         }
 
         if (tagName === "a" && attribName === "href") {
@@ -283,11 +291,347 @@ enyo.kind({
       
     },*/
     
+    /* What a mail's html may bring into the app's page.
+     *
+     * The body is put into a div of the app's own page, so it is taken apart
+     * first: parsed into a document of its own (which runs and fetches
+     * nothing), cleaned there, and written out again.
+     *
+     *  - Never: anything that runs or embeds (REMOVED_ELEMENTS), on...
+     *    attributes, javascript: urls, <meta> (a refresh), <base>.
+     *    <math> goes whole: what the parser makes of it does not survive
+     *    being written out and read again unchanged, which is how markup
+     *    gets past a cleaner, and mail does not need it.
+     *  - An <svg> is shown as an image of itself (svgImage): as an image it
+     *    runs nothing and fetches nothing, and none of its markup is in the
+     *    page to be read again.
+     *  - A style sheet the mail links to or imports is not in the html that
+     *    comes out. With remote content allowed it is fetched afterwards
+     *    and cleaned like the mail's own <style> (loadRemoteStyleSheets).
+     *  - Only when remote content is allowed: every url the page would fetch
+     *    by itself (RESOURCE_ATTRIBUTES, srcset, css url()). Blocking one
+     *    sets remoteContentWasBlocked.
+     *  - cid: becomes the inline part's file, data: stays, links stay links.
+     *  - A url that is none of these (relative, file:, ...) is dropped: it
+     *    would be read from the app's own directory.
+     */
+    REMOVED_ELEMENTS: "script, object, embed, iframe, frame, frameset, applet, bgsound, link, meta, base, " +
+        "noscript, noembed, noframes, xmp, plaintext, template, svg, math",
+    SVG_REMOVED_ELEMENTS: "script, foreignObject, iframe, object, embed, link, meta, base",
+    SVG_MAX_BYTES: 256 * 1024,
+    REMOTE_SHEETS_MAX: 8,
+    REMOTE_SHEET_MAX_BYTES: 512 * 1024,
+    REMOTE_SHEET_TIMEOUT: 15000,
+    RESOURCE_ATTRIBUTES: {src: true, poster: true, background: true, lowsrc: true, dynsrc: true},
+    SRCSET_ATTRIBUTES: {srcset: true, imagesrcset: true},
+    SCRIPT_URL_REGEX: /^(javascript|vbscript|data):/i,
+    CSS_ANY_URL_REGEX: /url\(\s*(?:"((?:[^"\\]|\\[\s\S])*)(?:"|$)|'((?:[^'\\]|\\[\s\S])*)(?:'|$)|([^)]*))\s*(?:\)|$)/gi,
+    CSS_BLOCKED_URL: 'url("about:invalid")',
+
     sanitizeHtml: function (unsafeHtml) {
-    	   var rEx = new RegExp("<(script|object|embed|iframe)[^>]*>([\\S\\s]*?)<\/(script|object|embed|iframe)>", "gim");
-    	   
-        var html = unsafeHtml.replace(rEx, "");
-        return this.styleScope ? this.scopeStyles(html, this.styleScope) : html;
+        var that = this;
+        var doc = new DOMParser().parseFromString(unsafeHtml, "text/html");
+        var each = function (selector, fn) {
+            Array.prototype.forEach.call(doc.querySelectorAll(selector), fn);
+        };
+
+        this.remoteStyleSheets = [];
+        each("svg", function (el) {
+            // The outer ones; what is inside one goes with it
+            if (el.parentNode && !(el.parentNode.closest && el.parentNode.closest("svg"))) {
+                var image = that.svgImage(el, doc);
+                if (image) {
+                    el.parentNode.replaceChild(image, el);
+                }
+            }
+        });
+        each("link", function (el) {
+            if (/(^|\s)stylesheet(\s|$)/i.test(el.getAttribute("rel") || "") && !/(^|\s)alternate(\s|$)/i.test(el.getAttribute("rel") || "")) {
+                that.wantRemoteStyleSheet(el.getAttribute("href"), el.getAttribute("media"));
+            }
+        });
+        each(this.REMOVED_ELEMENTS, function (el) {
+            if (el.parentNode) {
+                el.parentNode.removeChild(el);
+            }
+        });
+        each("style", function (el) {
+            el.textContent = that.sanitizeStyleSheet(el.textContent, true);
+        });
+        each("*", function (el) {
+            // Not <html>, <head> and <body>: they are not written out
+            if (el !== doc.documentElement && el !== doc.head && el !== doc.body) {
+                that.sanitizeElement(el);
+            }
+        });
+
+        // The head's styles, then the body's content: what the page kept of
+        // a whole document put into a div
+        var html = "";
+        each("head style", function (el) {
+            html += el.outerHTML;
+        });
+        return html + (doc.body ? doc.body.innerHTML : "");
+    },
+
+    // An <img> that shows the <svg>, or nothing if it cannot be one. An svg
+    // shown as an image runs no script and loads nothing from anywhere; what
+    // would do either is taken out all the same, so that the picture is as
+    // harmless when it is saved or opened by itself.
+    svgImage: function (svg, doc) {
+        var that = this, i, j;
+        var all = Array.prototype.slice.call(svg.querySelectorAll(this.SVG_REMOVED_ELEMENTS));
+        for (i = 0; i < all.length; i++) {
+            if (all[i].parentNode) {
+                all[i].parentNode.removeChild(all[i]);
+            }
+        }
+        all = [svg].concat(Array.prototype.slice.call(svg.querySelectorAll("*")));
+        for (i = 0; i < all.length; i++) {
+            var el = all[i], attributes = el.attributes;
+            if (el.localName === "style") {
+                el.textContent = this.filterCss(this.cssUnescaped(el.textContent).replace(/@import\b[^;]*;?/gi, ""), true);
+            }
+            for (j = attributes.length - 1; j >= 0; j--) {
+                var raw = attributes[j].name, name = raw.replace(/^xlink:/i, "").toLowerCase(), value = attributes[j].value;
+                if (name.indexOf("on") === 0) {
+                    el.removeAttribute(raw);
+                } else if (name === "href" || name === "src") {
+                    // Its own parts (#id) and pictures written into it
+                    var url = this.urlText(value);
+                    if (url.charAt(0) !== "#" && !/^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(url)) {
+                        el.removeAttribute(raw);
+                    }
+                } else if (/\(|\\/.test(value)) {
+                    // style, and fill, filter, mask, ... with a url()
+                    var clean = that.filterCss(that.cssUnescaped(value), true);
+                    if (clean !== value) {
+                        el.setAttribute(raw, clean);
+                    }
+                }
+            }
+        }
+
+        var xml;
+        try {
+            xml = new XMLSerializer().serializeToString(svg);
+            // Only what reads as one svg document again
+            var parsed = new DOMParser().parseFromString(xml, "image/svg+xml");
+            if (xml.length > this.SVG_MAX_BYTES || !parsed.documentElement || parsed.documentElement.localName !== "svg" ||
+                    parsed.getElementsByTagName("parsererror").length) {
+                return null;
+            }
+        } catch (e) {
+            return null;
+        }
+
+        var image = doc.createElement("img"), title = svg.querySelector("title");
+        var alt = svg.getAttribute("aria-label") || (title && title.textContent) || "";
+        image.setAttribute("src", "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml));
+        ["width", "height", "class", "style", "align"].forEach(function (name) {
+            var value = svg.getAttribute(name);
+            if (value && (name === "class" || name === "style" || /^\s*\d+(\.\d+)?(px|%)?\s*$/.test(value))) {
+                image.setAttribute(name, value);
+            }
+        });
+        if (alt) {
+            image.setAttribute("alt", alt.replace(/\s+/g, " ").substr(0, 200));
+        }
+        return image;
+    },
+
+    // A style sheet the mail asks for by address (<link>, @import). It counts
+    // as blocked remote content until that is allowed, and is fetched after
+    // the message is on show then (loadRemoteStyleSheets). Only for all
+    // media or the screen.
+    wantRemoteStyleSheet: function (href, media) {
+        var url = this.urlText(href);
+        media = String(media || "").replace(/^\s+|\s+$/g, "");
+        if (!url || this.resourceKind(url) !== "remote" || (media && !/^(all|screen)$/i.test(media))) {
+            return;
+        }
+        url = this.remoteUrl(url);
+        if (url && this.remoteStyleSheets.length < this.REMOTE_SHEETS_MAX && this.remoteStyleSheets.indexOf(url) === -1) {
+            this.remoteStyleSheets.push(url);
+        }
+    },
+
+    sanitizeElement: function (el) {
+        var attributes = el.attributes, tag = el.localName;
+
+        // Backwards: attributes are removed while going through them
+        for (var i = attributes.length - 1; i >= 0; i--) {
+            var raw = attributes[i].name, name = raw;
+            if (name.indexOf(":") !== -1) {
+                name = name.replace(/^xlink:/i, "");
+            }
+
+            if (name === "style") {
+                var css = attributes[i].value, clean = this.filterCss(this.cssUnescaped(css));
+                if (clean !== css) {
+                    el.setAttribute(raw, clean);
+                }
+            } else if (this.RESOURCE_ATTRIBUTES[name] === true) {
+                this.sanitizeResource(el, raw, name, attributes[i].value);
+            } else if (this.SRCSET_ATTRIBUTES[name] === true) {
+                if (!this.allowSrcset(attributes[i].value)) {
+                    el.removeAttribute(raw);
+                }
+            } else if (name === "href" || name === "action" || name === "formaction") {
+                // A link stays a link; nothing else has an address to go to
+                var isLink = tag === "a" || tag === "area" || name !== "href";
+                if (!isLink || this.SCRIPT_URL_REGEX.test(this.urlText(attributes[i].value))) {
+                    el.removeAttribute(raw);
+                }
+            } else if (name.charCodeAt(0) === 111 && name.charCodeAt(1) === 110) {
+                el.removeAttribute(raw); // on...
+            } else if (name === "ping" || name === this.CID_PENDING_ATTR) {
+                el.removeAttribute(raw);
+            } else if (name === "name" && (tag === "img" || tag === "form")) {
+                // document.<name> would be this element, in the app's page
+                el.removeAttribute(raw);
+            }
+        }
+    },
+
+    // A url as the page reads it: without the tabs and line ends it ignores
+    // inside one, and the blanks around it
+    urlText: function (url) {
+        return String(url || "").replace(/[\t\n\r]/g, "").replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "");
+    },
+
+    // What a url the page would fetch by itself is: "cid", "data", "remote"
+    // (http, https, and //host, which is one of those to a mail), "local"
+    // (#fragment, within the message) or "other".
+    resourceKind: function (url) {
+        if (this.CID_REGEX.test(url)) {
+            return "cid";
+        } else if (/^data:/i.test(url)) {
+            return "data";
+        } else if (/^https?:/i.test(url) || /^[\/\\]{2}/.test(url)) {
+            return "remote";
+        } else if (url.charAt(0) === "#") {
+            return "local";
+        }
+        return "other";
+    },
+
+    // The remote url to load, or "" if remote content is not allowed
+    remoteUrl: function (url) {
+        if (!this.allowRemoteContent) {
+            this.remoteContentWasBlocked = true;
+            return "";
+        }
+        return /^https?:/i.test(url) ? url : "https://" + url.replace(/^[\/\\]+/, "");
+    },
+
+    // src, poster, background, ... of any element
+    sanitizeResource: function (el, raw, name, value) {
+        var url = this.urlText(value), kind = this.resourceKind(url), mapped = "";
+
+        if (kind === "data") {
+            return;
+        } else if (kind === "remote") {
+            mapped = this.remoteUrl(url);
+        } else if (kind === "cid") {
+            mapped = this.cidUrl(url);
+            if (!mapped && name === "src" && el.localName === "img") {
+                // Not downloaded yet: no broken image, and its id kept
+                // for fillInlineImages
+                mapped = this.CID_PLACEHOLDER;
+                el.setAttribute(this.CID_PENDING_ATTR, url.substr(4));
+            } else if (!mapped && name === "background") {
+                // Shows nothing as it is, and is filled in later too
+                return;
+            }
+        }
+
+        if (!mapped) {
+            el.removeAttribute(raw);
+        } else if (mapped !== value) {
+            el.setAttribute(raw, mapped);
+        }
+    },
+
+    // A srcset stays only if all it names may be loaded as it is
+    allowSrcset: function (value) {
+        var candidates = String(value).split(/\s+,\s*|,\s+|,(?=\s*(?:https?:|\/\/|data:|cid:))/i), allowed = true;
+        for (var i = 0; i < candidates.length; i++) {
+            var url = this.urlText(candidates[i]).split(/\s/)[0];
+            var kind = url ? this.resourceKind(url) : "data";
+            if (kind === "remote") {
+                // Counted as blocked, if it is. //host is not written out
+                // as https: here, so it goes.
+                allowed = !!this.remoteUrl(url) && /^https?:/i.test(url) && allowed;
+            } else if (kind !== "data") {
+                allowed = false;
+            }
+        }
+        return allowed;
+    },
+
+    // Css with its escapes written out, so that a url( or an address spelled
+    // with them is seen for what it is. Only css that has any.
+    cssUnescaped: function (css) {
+        if (css.indexOf("\\") === -1) {
+            return css;
+        }
+        return css.replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?|\\([^\n\r\f0-9a-f])/gi, function (whole, hex, ch) {
+            if (ch !== undefined) {
+                return ch === '"' || ch === "'" || ch === "\\" ? whole : ch;
+            }
+            var code = parseInt(hex, 16);
+            if (!code || code > 0x10ffff || code === 0x22 || code === 0x27 || code === 0x5c || code < 0x20) {
+                return " ";
+            }
+            return String.fromCodePoint(code);
+        });
+    },
+
+    // The urls css would fetch: url(...) anywhere, and the bare strings of
+    // image-set(). cid: becomes the part's file (or stays, to be filled in
+    // later), data: and #fragment stay, a remote one stays if remote content
+    // is allowed, anything else is made a url that loads nothing.
+    // localOnly (an svg's css): nothing but data: and #fragment stays.
+    filterCss: function (css, localOnly) {
+        var that = this;
+        // Most css names no url at all
+        if (!/\(|<\//.test(css)) {
+            return css;
+        }
+        var mapUrl = function (text, whole, quoted) {
+            var url = that.urlText(text), kind = that.resourceKind(url), mapped = "";
+            if (kind === "data" || kind === "local") {
+                return whole;
+            } else if (localOnly) {
+                mapped = "";
+            } else if (kind === "cid") {
+                mapped = that.cidUrl(url);
+                if (!mapped) {
+                    return quoted || /\)$/.test(whole) ? whole : "url(" + JSON.stringify(url) + ")";
+                }
+            } else if (kind === "remote") {
+                mapped = that.remoteUrl(url);
+            }
+            if (quoted) {
+                return JSON.stringify(mapped || "about:invalid");
+            }
+            return mapped ? "url(" + JSON.stringify(mapped) + ")" : that.CSS_BLOCKED_URL;
+        };
+
+        css = css.replace(new RegExp(this.CSS_ANY_URL_REGEX), function (whole, dq, sq, bare) {
+            var text = dq !== undefined ? dq : (sq !== undefined ? sq : bare);
+            return mapUrl(text.replace(/\\([\s\S])/g, "$1"), whole, false);
+        });
+        if (/image-set\s*\(/i.test(css)) {
+            css = css.replace(/(image-set\s*\()([^;{}]*)/gi, function (whole, open, args) {
+                return open + args.replace(/(["'])((?:[^"'\\]|\\[\s\S])*)\1/g, function (str, quote, text) {
+                    return mapUrl(text.replace(/\\([\s\S])/g, "$1"), str, true);
+                });
+            });
+        }
+        // Nothing in a <style> may read as its end
+        return css.replace(/<\//g, "<\\/");
     },
 
     // A mail's <style> is put into the app's own page with the rest of it, so
@@ -296,23 +640,36 @@ enyo.kind({
     // frame and the recipients button under its arrow, for as long as the mail
     // was open, and a dark-mode "body { background }" would have coloured the
     // app. Every rule is narrowed to the message (scope); html, body and :root
-    // become the message itself. @import and stylesheet links are dropped (they
-    // load from outside); @font-face and @keyframes are kept as they are.
-    scopeStyles: function (html, scope) {
+    // become the message itself. An @import is taken out, before the page
+    // parses the sheet (which would fetch it); with imports set, what it
+    // names is noted to be fetched and cleaned by itself
+    // (wantRemoteStyleSheet). @font-face and @keyframes are kept as they
+    // are. Then the urls in it are treated as everywhere else (filterCss).
+    sanitizeStyleSheet: function (css, imports) {
         var that = this;
-        html = html.replace(/<link\b[^>]*\brel\s*=\s*["']?stylesheet[^>]*>/gi, "");
-        return html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi, function (all, open, css, close) {
-            return open + that.scopeCss(css, scope) + close;
+        // An at-rule's name may be written with escapes ("@\69mport")
+        css = css.replace(/@((?:\\[0-9a-f]{1,6}[ \t\n\r\f]?|\\[^\n\r\f0-9a-f]|[-\w])+)/gi, function (whole) {
+            return /\\/.test(whole) ? "@" + whole.substr(1).replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?|\\(.)/gi, function (m, hex, ch) {
+                return ch !== undefined ? ch : String.fromCharCode(parseInt(hex, 16) || 0x20);
+            }) : whole;
         });
+        css = css.replace(/@import\b([^;]*);?/gi, function (whole, rest) {
+            var m = /^\s*(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)|"([^"]*)"|'([^']*)')\s*([^;]*)$/i.exec(rest);
+            if (imports && m) {
+                that.wantRemoteStyleSheet(m[1] || m[2] || m[3] || m[4] || m[5], m[6]);
+            }
+            return "";
+        });
+        return this.filterCss(this.styleScope ? this.scopeCss(css, this.styleScope) : css);
     },
 
     scopeCss: function (css, scope) {
         // Parsed by the page itself, in a sheet that applies to nothing
-        // (media "not all") and is gone again right after. @import goes before
-        // that, so that parsing it fetches nothing.
+        // (media "not all") and is gone again right after. @import went
+        // before that (sanitizeStyleSheet), so that parsing it fetches nothing.
         var style = document.createElement("style");
         style.media = "not all";
-        style.textContent = css.replace(/@import\b[^;]*;?/gi, "");
+        style.textContent = css;
         document.head.appendChild(style);
         try {
             return style.sheet ? this.scopeRules(style.sheet.cssRules, scope) : "";
@@ -374,6 +731,142 @@ enyo.kind({
         }).join(", ");
     },
 
+    /* Inline images.
+     *
+     * A mail refers to its inline parts as "cid:<content id>", and the part
+     * has the id in contentId. The two are not always written alike: servers
+     * wrap the part's id in <...>, and the reference in the html can be
+     * URL-encoded or in another case. cidKeys() gives the forms to compare.
+     */
+
+    // 1x1 transparent GIF: what an <img> shows until its part is downloaded,
+    // in place of the broken-image mark a cid: url gives.
+    CID_PLACEHOLDER: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    // The attribute an <img> keeps its content id in while it waits
+    CID_PENDING_ATTR: "data-inline-cid",
+    CID_CSS_URL_REGEX: /url\(\s*("|'|&quot;|&#0*39;|&apos;)?\s*cid:([^"'()\s]*?)\s*\1\s*\)/gi,
+
+    // The forms of a content id to match on, most exact first: as written
+    // (without "cid:", <...> and case), and URL-decoded if that differs.
+    cidKeys: function (id) {
+        var raw = String(id || "").replace(/&amp;/gi, "&").trim().replace(/^cid:/i, "").trim();
+        raw = raw.replace(/^(<|%3c)/i, "").replace(/(>|%3e)$/i, "").trim();
+        if (!raw) {
+            return [];
+        }
+        var keys = [raw.toLowerCase()];
+        try {
+            var decoded = decodeURIComponent(raw).replace(/^</, "").replace(/>$/, "").trim().toLowerCase();
+            if (decoded && decoded !== keys[0]) {
+                keys.push(decoded);
+            }
+        } catch (e) {
+            // not URL-encoded after all
+        }
+        return keys;
+    },
+
+    // [public] The message's parts, for its cid: references. For a message
+    // about to be loaded: what is on show is another message until loadPage,
+    // and is not filled from these.
+    setInlineParts: function (parts) {
+        this.cidDomCurrent = false;
+        this.indexInlineParts(parts);
+    },
+
+    indexInlineParts: function (parts) {
+        var map = {}, byKey = {}, that = this;
+        (parts || []).forEach(function (part) {
+            if (!part || !part.contentId || (part.type !== "attachment" && part.type !== "inline")) {
+                return;
+            }
+            that.cidKeys(part.contentId).forEach(function (key) {
+                // Of two parts with one id, the downloaded one
+                if (!byKey.hasOwnProperty(key) || (!map[key] && part.path)) {
+                    byKey[key] = part;
+                    map[key] = part.path || "";
+                }
+            });
+        });
+        this.cidParts = byKey;
+        this.cidMap = map;
+    },
+
+    // The key in cidMap of a cid: url (or bare content id), if it has a part
+    cidKeyOf: function (url) {
+        var keys = this.cidKeys(url), map = this.cidMap || {};
+        for (var i = 0; i < keys.length; i++) {
+            if (map.hasOwnProperty(keys[i])) {
+                return keys[i];
+            }
+        }
+        return undefined;
+    },
+
+    // The local path for a cid: url, or "" if its part is not downloaded or
+    // there is no such part
+    cidPath: function (url) {
+        var key = this.cidKeyOf(url);
+        return (key !== undefined && this.cidMap[key]) || "";
+    },
+
+    // The url for a cid: reference: the part's file, or "" if it has none
+    // yet. Notes the reference for getPendingInlineParts().
+    cidUrl: function (url) {
+        var key = this.cidKeyOf(url);
+        if (key === undefined) {
+            return "";
+        }
+        if (this.cidRefs && this.cidRefs.indexOf(key) === -1) {
+            this.cidRefs.push(key);
+        }
+        return this.cidMap[key] ? this._toFileUrl(this.cidMap[key]) : "";
+    },
+
+    // [public] The parts the loaded body refers to, in the order it first
+    // refers to them.
+    getReferencedInlineParts: function () {
+        var parts = [], that = this;
+        (this.cidRefs || []).forEach(function (key) {
+            var part = that.cidParts && that.cidParts[key];
+            if (part && parts.indexOf(part) === -1) {
+                parts.push(part);
+            }
+        });
+        return parts;
+    },
+
+    // [public] Those of them that have no file yet.
+    getPendingInlineParts: function () {
+        return this.getReferencedInlineParts().filter(function (part) {
+            return !part.path;
+        });
+    },
+
+    // url(cid:...) in css on show becomes the part's file, in the quotes it
+    // had (fillInlineImages). One without a file yet stays.
+    rewriteCidCssUrls: function (css) {
+        var self = this;
+        return css.replace(new RegExp(this.CID_CSS_URL_REGEX), function (whole, quote, id) {
+            var fileUrl = self.cidUrl(id);
+            return fileUrl ? "url(" + (quote || "") + fileUrl + (quote || "") + ")" : whole;
+        });
+    },
+
+    // Turn a bare filesystem path into a file:// url the DOM can load, safe
+    // to put in an attribute or in url().
+    _toFileUrl: function (path) {
+        if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
+            return path.replace(/"/g, "%22"); // already has a scheme (file:, http:, data:, ...)
+        }
+        var encoded = path.split("/").map(function (segment) {
+            return encodeURIComponent(segment).replace(/['()]/g, function (c) {
+                return "%" + c.charCodeAt(0).toString(16);
+            });
+        }).join("/");
+        return path.charAt(0) === "/" ? "file://" + encoded : encoded;
+    },
+
     sanitizeText: function (unsafeText) {
         var text = enyo.string.escapeHtml(unsafeText);
         text = text.replace(/\r\n|\n|\r/g, "<br>");
@@ -421,6 +914,199 @@ enyo.kind({
 
         this.clipboxNode = this.$.clipbox.hasNode();
         this.wrapperNode = this.$.wrapper.hasNode();
+
+        // An image that arrives changes the message's size after it was
+        // measured. "load" does not bubble, so it is caught on the way down.
+        this.unwatchImages();
+        if (this.wrapperNode) {
+            this._imageLoaded = this._imageLoaded || enyo.bind(this, "imageLoaded");
+            this.wrapperNode.addEventListener("load", this._imageLoaded, true);
+            this._watchedNode = this.wrapperNode;
+        }
+    },
+
+    destroy: function () {
+        this.unwatchImages();
+        window.clearTimeout(this._remeasureTimer);
+        this._remeasureTimer = null;
+        this.inherited(arguments);
+    },
+
+    unwatchImages: function () {
+        if (this._watchedNode) {
+            this._watchedNode.removeEventListener("load", this._imageLoaded, true);
+            this._watchedNode = null;
+        }
+    },
+
+    imageLoaded: function () {
+        // Once for the images that arrive together
+        if (!this._remeasureTimer) {
+            this._remeasureTimer = window.setTimeout(enyo.bind(this, "remeasure"), this.REMEASURE_DELAY);
+        }
+    },
+
+    REMEASURE_DELAY: 50,
+
+    // The message changed size under the same view: fit it again if it is
+    // still as it was fitted, and keep a zoom the user pinched otherwise.
+    // Nothing is loaded again, and the scroller around the view keeps its
+    // position.
+    remeasure: function () {
+        window.clearTimeout(this._remeasureTimer);
+        this._remeasureTimer = null;
+        if (this.destroyed || !this.viewReady || !this.hasNode() || !this.wrapperNode) {
+            return;
+        }
+        if (this.zoom === this.fittedZoom) {
+            this.fitWidth();
+        } else {
+            this.zoomChanged();
+        }
+    },
+
+    // [public] The message's parts again, after one of them changed (it was
+    // downloaded): its images are put into the message on show. Returns how
+    // many references were filled in.
+    updateInlineParts: function (parts) {
+        this.indexInlineParts(parts);
+        return this.fillInlineImages();
+    },
+
+    // Puts the files that have arrived into the message on show: <img>s
+    // waiting with a placeholder, background="cid:..." and url(cid:...).
+    fillInlineImages: function () {
+        var node = this.wrapperNode, that = this, filled = 0;
+        // Not into another message: the one these parts belong to is not
+        // loaded yet (setInlineParts)
+        if (!node || !this.cidDomCurrent) {
+            return 0;
+        }
+        var each = function (selector, fn) {
+            Array.prototype.forEach.call(node.querySelectorAll(selector), fn);
+        };
+
+        each("img[" + this.CID_PENDING_ATTR + "]", function (img) {
+            var fileUrl = that.cidUrl(img.getAttribute(that.CID_PENDING_ATTR));
+            if (fileUrl) {
+                img.removeAttribute(that.CID_PENDING_ATTR);
+                img.setAttribute("src", fileUrl);
+                filled++;
+            }
+        });
+        each("[background]", function (el) {
+            var value = el.getAttribute("background").trim();
+            var fileUrl = that.CID_REGEX.test(value) && that.cidUrl(value);
+            if (fileUrl) {
+                el.setAttribute("background", fileUrl);
+                filled++;
+            }
+        });
+        each("[style]", function (el) {
+            var style = el.getAttribute("style");
+            var css = /cid:/i.test(style) ? that.rewriteCidCssUrls(style) : style;
+            if (css !== style) {
+                el.setAttribute("style", css);
+                filled++;
+            }
+        });
+        each("style", function (el) {
+            var text = el.textContent;
+            var css = /cid:/i.test(text) ? that.rewriteCidCssUrls(text) : text;
+            if (css !== text) {
+                el.textContent = css;
+                filled++;
+            }
+        });
+
+        if (filled) {
+            // A background has no load event to remeasure on
+            this.imageLoaded();
+        }
+        return filled;
+    },
+
+    // The style sheets the message on show asked for by address, once remote
+    // content is allowed: each is fetched, cleaned and narrowed to the
+    // message like a <style> of the mail, and put before the mail's own
+    // styles, in the order they were asked for. What a fetched sheet imports
+    // in turn is not followed.
+    loadRemoteStyleSheets: function () {
+        var that = this, urls = this.remoteStyleSheets || [], load = (this.styleSheetLoad || 0) + 1;
+        this.styleSheetLoad = load;
+        this.remoteStyleSheets = [];
+        (this.styleSheetRequests || []).forEach(function (request) {
+            if (request && request.abort) {
+                request.abort();
+            }
+        });
+        this.styleSheetRequests = [];
+        if (!this.allowRemoteContent) {
+            return;
+        }
+        urls.forEach(function (url, index) {
+            that.styleSheetRequests.push(that.fetchStyleSheet(url, function (css) {
+                if (load === that.styleSheetLoad && !that.destroyed && css) {
+                    that.addRemoteStyleSheet(css, url, index);
+                }
+            }));
+        });
+    },
+
+    // callback(text), or callback("") if there is none to be had
+    fetchStyleSheet: function (url, callback) {
+        var xhr = new XMLHttpRequest(), max = this.REMOTE_SHEET_MAX_BYTES, done = false;
+        var finish = function (css) {
+            if (!done) {
+                done = true;
+                callback(css);
+            }
+        };
+        xhr.open("GET", url, true);
+        xhr.timeout = this.REMOTE_SHEET_TIMEOUT;
+        xhr.onprogress = function (event) {
+            if (event.loaded > max) {
+                xhr.abort();
+            }
+        };
+        xhr.onload = function () {
+            var css = xhr.status === 200 ? String(xhr.responseText || "") : "";
+            finish(css.length <= max ? css : "");
+        };
+        xhr.onerror = xhr.ontimeout = xhr.onabort = function () {
+            finish("");
+        };
+        xhr.send();
+        return xhr;
+    },
+
+    addRemoteStyleSheet: function (css, url, index) {
+        var that = this, wrapper = this.wrapperNode || this.$.wrapper.hasNode();
+        if (!wrapper) {
+            return;
+        }
+        // What the sheet names beside itself is at its own address
+        css = css.replace(new RegExp(this.CSS_ANY_URL_REGEX), function (whole, dq, sq, bare) {
+            var text = that.urlText((dq !== undefined ? dq : (sq !== undefined ? sq : bare)).replace(/\\([\s\S])/g, "$1"));
+            if (!text || that.resourceKind(text) !== "other" || /^[a-z][-+.a-z0-9]*:/i.test(text)) {
+                return whole;
+            }
+            try {
+                return "url(" + JSON.stringify(new URL(text, url).href) + ")";
+            } catch (e) {
+                return whole;
+            }
+        });
+        var style = document.createElement("style"), before = wrapper.firstChild;
+        style.setAttribute("data-remote-sheet", String(index));
+        style.textContent = this.sanitizeStyleSheet(css, false);
+        while (before && before.nodeType === 1 && before.hasAttribute("data-remote-sheet") &&
+                Number(before.getAttribute("data-remote-sheet")) < index) {
+            before = before.nextSibling;
+        }
+        wrapper.insertBefore(style, before);
+        // The message may be another size with it
+        this.imageLoaded();
     },
 
     isReady: function () {
@@ -469,6 +1155,9 @@ enyo.kind({
         }
 
         this.$.wrapper.setContent(cleanHtml);
+        // What is on show now belongs to the parts given for this message
+        this.cidDomCurrent = true;
+        this.loadRemoteStyleSheets();
 
         this.fitWidth();
 
@@ -493,6 +1182,8 @@ enyo.kind({
         this.fittedWidth = viewWidth;
         this.zoom = contentWidth > viewWidth ? viewWidth / contentWidth : 1;
         this.zoomChanged();
+        // The zoom it was fitted at, to tell a pinch from it (remeasure)
+        this.fittedZoom = this.zoom;
     },
 
     // A card that changes width (the phone turned) fits the message to the
