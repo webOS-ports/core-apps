@@ -17,6 +17,8 @@
 * LICENSE@@@ */
 
 .box-center {
+    /* webOS had width:500px here: as wide on a tablet, narrower on a phone */
+    max-width: 500px;
     padding: 5px;
     margin: 23px auto 0;
 }
