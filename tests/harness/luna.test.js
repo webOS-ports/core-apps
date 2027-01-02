@@ -77,6 +77,33 @@ describe("fake DB8", () => {
 		assert.equal(r.count, 3);
 	});
 
+	it("gives a find's results in pages, with next for the page after", () => {
+		const db = new Db8();
+		db.seed(["a", "b", "c", "d", "e"].map((id, i) => ({_kind: "n:1", _id: id, p: i})));
+		const query = {from: "n:1", orderBy: "p", limit: 2};
+
+		const first = db.handle("find", {query});
+		assert.deepEqual(ids(first), ["a", "b"]);
+		assert.equal(typeof first.next, "string");
+
+		const second = db.handle("find", {query: Object.assign({page: first.next}, query)});
+		assert.deepEqual(ids(second), ["c", "d"]);
+
+		const third = db.handle("find", {query: Object.assign({page: second.next}, query)});
+		assert.deepEqual(ids(third), ["e"]);
+		assert.equal("next" in third, false, "the last page has no next");
+
+		// A page that ends with the last object has no next either, ...
+		assert.equal("next" in db.handle("find", {query: {from: "n:1", orderBy: "p", limit: 5}}), false);
+		// ... nor has a find that fits in one page, as every find did before.
+		assert.equal("next" in db.handle("find", {query: {from: "n:1"}}), false);
+		// A key that names no object gives nothing, not the first page again.
+		assert.deepEqual(ids(db.handle("find", {query: Object.assign({page: "page-after:gone"}, query)})), []);
+		// Within a batch, too.
+		const batch = db.handle("batch", {operations: [{method: "find", params: {query}}]});
+		assert.equal(batch.responses[0].next, first.next);
+	});
+
 	it("searches text by word prefixes, ignoring case and accents", () => {
 		const db = new Db8();
 		db.seed([{_kind: "n:1", _id: "x", text: "Crème brûlée recipe"}, {_kind: "n:1", _id: "y", text: "Shopping list"}]);

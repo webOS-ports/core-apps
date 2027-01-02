@@ -276,6 +276,9 @@ function collate(a, b) {
 const words = (v) => typeof v !== "string" ? [] :
 	(v.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
 
+// What a find's "next" key starts with (see page()).
+const PAGE_KEY = "page-after:";
+
 const revs = (objects) => objects.map((o) => o._id + ":" + o._rev).join(",");
 
 class Db8 {
@@ -368,13 +371,14 @@ class Db8 {
 	answer(method, p, reply) {
 		switch (method) {
 			case "find": {
-				const results = this.query(p.query || {});
+				const {results, next} = this.page(p.query || {});
 				// count: the number of matches, whatever the limit.
 				const count = p.count ? this.query(Object.assign({}, p.query, {limit: Infinity})).length : undefined;
 				if (p.watch && reply) {
 					this.watches.push({query: p.query || {}, reply, count: results.length, revs: revs(results)});
 				}
-				return Object.assign({returnValue: true, results: JSON.parse(JSON.stringify(results))}, p.count ? {count} : {});
+				return Object.assign({returnValue: true, results: JSON.parse(JSON.stringify(results))},
+					p.count ? {count} : {}, next ? {next} : {});
 			}
 			case "search":
 				return {returnValue: true, results: JSON.parse(JSON.stringify(this.query(p.query || {})))};
@@ -458,6 +462,18 @@ class Db8 {
 				return {returnValue: true};
 		}
 		return {returnValue: false, errorCode: -986, errorText: "fake db8: no method " + method};
+	}
+
+	// One page of a find, as DB8 gives it: at most limit objects (500 without
+	// one), and "next" when there are more, which is the "page" to ask for
+	// them with. DB8's key is a place in the index; this one names the last
+	// object of the page, and the next page starts after it.
+	page(q) {
+		const all = this.query(Object.assign({}, q, {limit: Infinity}));
+		const start = q.page ? all.findIndex((o) => PAGE_KEY + o._id === q.page) + 1 : 0;
+		const results = q.page && !start ? [] : all.slice(start, start + (q.limit || 500));
+		const more = results.length > 0 && start + results.length < all.length;
+		return {results, next: more ? PAGE_KEY + results[results.length - 1]._id : undefined};
 	}
 
 	// The objects a DB8 query selects: where clauses (a property path
