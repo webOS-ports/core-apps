@@ -64,8 +64,23 @@ enyo.kind({
     getAppMenuConfigs: function () {
         return {};
     },
+    /*
+     * What the list shows of the accounts: which there are, in which order, what each is called, and
+     * which of its folders are the special ones (a folder's row is drawn by that: the inbox in bold,
+     * and each with its icon). The list is built anew only when this changes.
+     */
+    listSignature: function (accounts) {
+        var special = ["getInboxFolderId", "getOutboxFolderId", "getSentFolderId", "getDraftsFolderId",
+            "getTrashFolderId", "getJunkFolderId"];
+        return JSON.stringify(accounts.map(function (account) {
+            // JSON has no undefined: a folder that is not set is null. Favorites has no such folders.
+            return [account.getId(), account.getAlias()].concat(special.map(function (getter) {
+                return (account[getter] && account[getter]()) || null;
+            }));
+        }));
+    },
+
     accountsChanged: function () {
-        var oldAccounts = this.accounts;
         var accts = enyo.application.accounts;
         this.accounts = accts.getSortedList();
         this.defaultAccount = accts.getDefaultAccount();
@@ -81,15 +96,24 @@ enyo.kind({
             isFavoritesAccount: true
         });
 
-        // render accounts list
-        if (this.$.accountsList.hasNode()) {
-            this.$.accountsList.render();
-        }
-        if (this.selectedFolder) {
-            var that = this;
-            setTimeout(function () { //delay so render can finish
-                that.selectFolder(that.selectedFolder);
-            }, 0);
+        // render accounts list, if it is not the list that is shown already. "Accounts changed" is
+        // every write to a mail account (a retry count, a token, a sync key), several an hour, and
+        // rendering makes every account's folder list anew, with a db8 watch for the unread count of
+        // each folder: over a hundred of them closed and opened again each time.
+        // Before the list has a node there is nothing to render anew: its first render, which is
+        // still to come, takes the accounts as they are then.
+        var signature = this.listSignature(this.accounts);
+        if (signature !== this.renderedSignature) {
+            this.renderedSignature = signature;
+            if (this.$.accountsList.hasNode()) {
+                this.$.accountsList.render();
+                if (this.selectedFolder) {
+                    var that = this;
+                    setTimeout(function () { //delay so render can finish
+                        that.selectFolder(that.selectedFolder);
+                    }, 0);
+                }
+            }
         }
 
         if (!this.selectedAccount) {

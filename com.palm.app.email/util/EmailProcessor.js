@@ -61,11 +61,31 @@ EmailApp.EmailProcessor = function () {
 };
 
 EmailApp.EmailProcessor.prototype._accountsChanged = function () {
-    console.log("Accounts changed, reprocessing emails.");
+    var before = this._inboxes;
 
-    // Rebuild the hash of inbox folder IDs, and then reprocess the emails.
+    // Rebuild the hash of inbox folder IDs, and then reprocess the emails - if it is another set of
+    // inboxes, that is.  "Accounts changed" is every write to a mail account, and the transports write
+    // to it all day: a retry count, an error, a token, a sync key.  None of that moves a mail in or
+    // out of an inbox, and going through every email again for it was 25 pages of 40 every few minutes.
     this._calculateInboxes();
+    if (EmailApp.EmailProcessor.sameInboxes(before, this._inboxes)) {
+        return;
+    }
+
+    this.processor.log("Inboxes changed, reprocessing emails.");
     this.processor.processAll();
+};
+
+// Whether two hashes of folderId -> true, as _calculateInboxes builds them, name the same folders.
+EmailApp.EmailProcessor.sameInboxes = function (a, b) {
+    var ids;
+    if (!a || !b) {
+        return false;
+    }
+    ids = Object.keys(a);
+    return ids.length === Object.keys(b).length && ids.every(function (id) {
+        return b[id] === true;
+    });
 };
 
 // We keep a hash of folderId->isInbox up to date at all times to speed processing of emails.
@@ -95,7 +115,7 @@ EmailApp.EmailProcessor.prototype._processChanges = function (changedEmails) {
 
     //var notificationAssistant = Mojo.Controller.appController.assistant.notificationAssistant;
 
-    console.log("EmailProcessor: Processing " + changedEmails.length + " emails");
+    this.processor.log("EmailProcessor: Processing " + changedEmails.length + " emails");
 
     inboxes = this._inboxes;
 

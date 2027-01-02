@@ -38,6 +38,8 @@
  processDeletes: Function, optional.  Function to call with deleted objects.  If specified, an index which includes deleted objects must be available.
  select: Array, optional.  A select clause for the query, used to reduce overhead by not fetching all properties in the objects.  Must include _rev IN ADDITION TO any optional revSet and other properties desired.
  processingComplete: Function, optional.  Called each time a series of pending changes has finished being processed.
+ logging: Boolean, optional.  Log each step of the processing: every page loaded, every watch set, every batch written.
+          Off unless asked for, like MojoDBAutoFinder's loggingEnabled.  Failures are logged either way.
  }
  *************************************************/
 
@@ -50,6 +52,7 @@ EmailApp.MojoDBChangeProcessor = function (options) {
     this._select = options.select;
     this._processDeletes = options.processDeletes;
     this._processingComplete = options.processingComplete;
+    this.loggingEnabled = !!options.logging;
     this._objectCount = 0;
     this._maxRev = -1;
     this._maxDelRev = -1;
@@ -117,6 +120,18 @@ EmailApp.MojoDBChangeProcessor = function (options) {
 
 };
 
+// Logs a step of ordinary processing, when logging was asked for (options.logging, or loggingEnabled
+// set later, say from the inspector).  With a full mailbox these are dozens of lines for every change,
+// so they are not logged otherwise.  What failed is logged with console.log directly, always.
+EmailApp.MojoDBChangeProcessor.prototype.log = function () {
+    var a;
+    if (this.loggingEnabled) {
+        a = Array.prototype.slice.call(arguments);
+        a[0] = "ChangeProcessor: " + a[0];
+        console.log(a.join(", "));
+    }
+};
+
 EmailApp.MojoDBChangeProcessor.prototype._somethingFailed = function (msg, reply) {
     console.log("ChangeProcessor " + this._kind + ": " + msg + " failed:" + reply.errorText);
 
@@ -134,7 +149,7 @@ EmailApp.MojoDBChangeProcessor.prototype._somethingFailed = function (msg, reply
 // Call to reprocess all objects, rather than just the latest changes.
 EmailApp.MojoDBChangeProcessor.prototype.processAll = function () {
 
-    console.log("ChangeProcessor: Processing all " + this._kind);
+    this.log("Processing all " + this._kind);
 
     // Cancel any pending request, in case we were already in the process of loading
     // a set of changes, or our watch did not already fire.
@@ -228,7 +243,7 @@ EmailApp.MojoDBChangeProcessor.prototype._someLoaded = function (reply) {
     var len = reply.responses[0];
     len = len && len.results;
     len = len && len.length;
-    console.log("   _someLoaded: got " + len + " changed " + this._kind);
+    this.log("   _someLoaded: got " + len + " changed " + this._kind);
     var deletedReply, nextPage, nextDeletedPage;
 
     this._request.cancel();
@@ -308,12 +323,12 @@ EmailApp.MojoDBChangeProcessor.prototype._loadComplete = function () {
         deleted = this.flattenAndClear(this._loadedDeletedArrays);
     }
 
-    console.log('_loadComplete: Collected ' + changed.length + ' changed and  ' + deleted && deleted.length + ' deleted objects for ' + this._kind);
+    this.log('_loadComplete: Collected ' + changed.length + ' changed and ' + (deleted ? deleted.length : 0) + ' deleted objects for ' + this._kind);
 
     // Set up a watch for new revisions.
     // We do this before calling the processFuncs so that if one of them calls processAll(), then our watch will be properly cancelled.
     maxRev = Math.max(this._maxRev, this._maxDelRev);
-    console.log('_loadComplete: watching ' + this._kind + ' for changes after ' + maxRev);
+    this.log('_loadComplete: watching ' + this._kind + ' for changes after ' + maxRev);
     var params = {query: {
         from: this._kind,
         where: [
@@ -452,15 +467,16 @@ EmailApp.MojoDBChangeProcessor.prototype.commitBatchedWrites = function (callbac
     }
 
     // Save the necessary objects to mojodb
-    console.log("commitBatchedWrites: sending " + objList.length + " writes.");
+    this.log("commitBatchedWrites: sending " + objList.length + " writes.");
     var startTime = Date.now();
+    var that = this;
     EmailApp.Util.callService('palm://com.palm.db/merge', {
         objects: objList,
         ignoreMissing: true
     }, function (resp) {
         // TODO: Remove this after performance enhancements
         var time = Date.now() - startTime;
-        console.log("##commitBatchedWrites Merge call took " + time + " milliseconds");
+        that.log("commitBatchedWrites: merge call took " + time + " milliseconds");
         callback();
     });
 
